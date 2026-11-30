@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Camera,
@@ -15,13 +15,16 @@ import {
   Truck,
   Image as ImageIcon,
   Tag,
+  Loader2,
+  ImagePlus,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useModalAnimation } from '../hooks/useModalAnimation';
 import { formatCurrency } from '../utils/formatters';
 import { api } from '../api/client';
-import { isCharutaahEmail } from '../utils/businessConfig';
+import { isCharutaahEmail, isGallaUser } from '../utils/businessConfig';
+import { uploadToCloudinary, destroyCloudinaryAsset } from '../utils/cloudinaryUpload';
 
 export const CustomOrderModal = ({
   isOpen,
@@ -31,9 +34,11 @@ export const CustomOrderModal = ({
 }) => {
   const { user } = useAuth();
   const isCharutaah = isCharutaahEmail(user?.email);
+  const isGalla = isGallaUser(user?.email);
   const { showToast } = useToast();
   const { shouldRender, isClosing, requestClose } = useModalAnimation(isOpen, onClose);
   const isEditing = Boolean(order && order._id);
+  const artworkInputRef = useRef(null);
 
   // Form States
   const [customerName, setCustomerName] = useState('');
@@ -44,6 +49,10 @@ export const CustomOrderModal = ({
   // Multi-selected item types
   const [itemTypes, setItemTypes] = useState([]);
   const [image, setImage] = useState('');
+  const [imagePublicId, setImagePublicId] = useState('');
+  const [uploadingArtwork, setUploadingArtwork] = useState(false);
+  const [paperFinish, setPaperFinish] = useState('matte_art');
+  const [orientation, setOrientation] = useState('portrait');
 
   // Separate Size Tiers for Poster and Frame (No hardcoded default prices)
   const [posterTiers, setPosterTiers] = useState([
@@ -78,8 +87,19 @@ export const CustomOrderModal = ({
   };
 
   const itemTypeOptions = [
-    { id: 'custom_framed_poster', label: '🖼️ Framed Print', desc: 'Custom framed wall art' },
-    { id: 'custom_poster', label: '🎨 Poster Only', desc: 'High-res poster art print' },
+    { id: 'custom_framed_poster', label: 'Framed Print', desc: 'Poster print + frame moulding' },
+    { id: 'custom_poster', label: 'Poster Only', desc: 'Art print on poster paper' },
+  ];
+
+  const PAPER_FINISH_OPTIONS = [
+    { id: 'matte_art', label: 'Matte Art' },
+    { id: 'gloss', label: 'Gloss' },
+    { id: 'matte', label: 'Matte' },
+  ];
+
+  const ORIENTATION_OPTIONS = [
+    { id: 'portrait', label: 'Portrait' },
+    { id: 'landscape', label: 'Landscape' },
   ];
 
   const charutaahItemTypeOptions = [
@@ -265,6 +285,9 @@ export const CustomOrderModal = ({
       }
 
       setImage(order.image || '');
+      setImagePublicId(order.imagePublicId || '');
+      setPaperFinish(order.paperFinish || 'matte_art');
+      setOrientation(order.orientation || 'portrait');
 
       // Dates
       setOrderDate(safeDateToInput(order.orderDate || order.createdAt || new Date()));
@@ -292,6 +315,9 @@ export const CustomOrderModal = ({
       setTitle('');
       setItemTypes([]);
       setImage('');
+      setImagePublicId('');
+      setPaperFinish('matte_art');
+      setOrientation('portrait');
 
       const initialPoster = [{ size: 'A4', count: 1, price: '' }];
       const initialFrame = [{ size: 'A4', count: 1, price: '' }];
@@ -585,12 +611,20 @@ export const CustomOrderModal = ({
       const typeSummary = isCharutaah
         ? itemTypes.map((t) => t.toUpperCase()).join(' & ')
         : itemTypes
-            .map((t) => (t === 'custom_frame' ? 'Frame' : t === 'custom_sticker' ? 'Stickers' : 'Poster'))
+            .map((t) =>
+              t === 'custom_framed_poster'
+                ? 'Framed Print'
+                : t === 'custom_frame'
+                  ? 'Frame'
+                  : t === 'custom_poster'
+                    ? 'Poster'
+                    : 'Poster'
+            )
             .join(' & ');
 
       const defaultTitle = isCharutaah
         ? `${customerName.trim()}'s Custom ${typeSummary}`
-        : `${customerName.trim()}'s Custom ${primarySize} ${typeSummary}`;
+        : `${customerName.trim()}'s ${primarySize} ${typeSummary}`;
 
       const payload = {
         title: title.trim() || defaultTitle,
@@ -600,6 +634,8 @@ export const CustomOrderModal = ({
         frameTiers: isCharutaah ? [] : formattedFrameTiers,
         sizeTiers: combinedSizeTiers,
         image: image || '',
+        orientation: isGalla ? orientation : 'portrait',
+        paperFinish: isGalla ? paperFinish : 'matte_art',
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         customerInstagram: customerInstagram.trim(),
@@ -677,7 +713,11 @@ export const CustomOrderModal = ({
                 {isEditing ? 'Edit Custom Order' : 'New Custom Order'}
               </h2>
               <p className="text-[11px] text-zinc-400">
-                {isCharutaah ? 'Separate crochet, keychains & accessories pricing' : 'Separate poster & frame sizes, counts & pricing'}
+                {isCharutaah
+                  ? 'Separate crochet, keychains & accessories pricing'
+                  : isGalla
+                    ? 'Poster & framed print sizes, paper finish & advance'
+                    : 'Separate poster & frame sizes, counts & pricing'}
               </p>
             </div>
           </div>
@@ -1514,29 +1554,148 @@ export const CustomOrderModal = ({
             </div>
           </div>
 
+          {/* Galla: paper finish + orientation */}
+          {isGalla && (
+            <div className="p-4 rounded-2xl bg-[#18181f] border border-zinc-800/80 space-y-3">
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 block">
+                PAPER & ORIENTATION
+              </span>
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-300 mb-1.5">Paper Finish</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {PAPER_FINISH_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPaperFinish(opt.id)}
+                      className={`py-2 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                        paperFinish === opt.id
+                          ? 'bg-amber-400 text-zinc-950 border-amber-400'
+                          : 'bg-[#121215] text-zinc-400 border-zinc-700 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-300 mb-1.5">Orientation</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {ORIENTATION_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setOrientation(opt.id)}
+                      className={`py-2 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                        orientation === opt.id
+                          ? 'bg-white text-zinc-950 border-white'
+                          : 'bg-[#121215] text-zinc-400 border-zinc-700 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* ─────────────────────────────────────────────────────────────
-              SECTION 6: IMAGE URL & CUSTOM NOTES
+              SECTION 6: ARTWORK & CUSTOM NOTES
              ───────────────────────────────────────────────────────────── */}
           <div className="p-4 rounded-2xl bg-[#18181f] border border-zinc-800/80 space-y-3">
             <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 block">
-              6. NOTES & REFERENCE IMAGE
+              {isGalla ? '6. ARTWORK & NOTES' : '6. NOTES & REFERENCE IMAGE'}
             </span>
 
-            <div>
-              <label className="block text-[11px] font-bold text-zinc-300 mb-1">
-                Reference Image URL (Optional)
-              </label>
-              <div className="relative">
-                <ImageIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-500" />
+            {isGalla ? (
+              <div className="space-y-2">
                 <input
-                  type="url"
-                  placeholder="https://images.unsplash.com/..."
-                  value={image}
-                  onChange={(e) => setImage(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#121215] border border-zinc-700/80 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  ref={artworkInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    try {
+                      setUploadingArtwork(true);
+                      const prev = imagePublicId;
+                      const result = await uploadToCloudinary(file, 'custom-orders');
+                      setImage(result.url);
+                      setImagePublicId(result.publicId);
+                      if (prev && prev !== result.publicId) {
+                        destroyCloudinaryAsset(prev).catch(() => {});
+                      }
+                      showToast('Artwork uploaded', 'success');
+                    } catch (err) {
+                      showToast(err.message || 'Upload failed', 'error');
+                    } finally {
+                      setUploadingArtwork(false);
+                    }
+                  }}
                 />
+                <button
+                  type="button"
+                  onClick={() => artworkInputRef.current?.click()}
+                  disabled={uploadingArtwork}
+                  className="w-full flex items-center gap-3 p-3 rounded-xl bg-[#121215] border border-dashed border-zinc-700 hover:border-amber-400/50 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {image ? (
+                    <img src={image} alt="Artwork" className="w-14 h-14 rounded-lg object-cover shrink-0" />
+                  ) : (
+                    <div className="w-14 h-14 rounded-lg bg-zinc-900 flex items-center justify-center shrink-0">
+                      {uploadingArtwork ? (
+                        <Loader2 className="w-5 h-5 text-amber-400 animate-spin" />
+                      ) : (
+                        <ImagePlus className="w-5 h-5 text-zinc-500" />
+                      )}
+                    </div>
+                  )}
+                  <div className="text-left flex-1 min-w-0">
+                    <p className="text-xs font-bold text-white">
+                      {uploadingArtwork ? 'Uploading…' : image ? 'Replace artwork photo' : 'Upload customer artwork'}
+                    </p>
+                    <p className="text-[10px] text-zinc-500 truncate">
+                      {image ? 'Stored on Cloudinary' : 'JPG, PNG — used on the order card'}
+                    </p>
+                  </div>
+                  <Camera className="w-4 h-4 text-zinc-500 shrink-0" />
+                </button>
+                {image && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const pid = imagePublicId;
+                      setImage('');
+                      setImagePublicId('');
+                      if (pid) destroyCloudinaryAsset(pid).catch(() => {});
+                    }}
+                    className="text-[11px] font-bold text-rose-400 hover:text-rose-300 cursor-pointer"
+                  >
+                    Remove artwork
+                  </button>
+                )}
               </div>
-            </div>
+            ) : (
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                  Reference Image URL (Optional)
+                </label>
+                <div className="relative">
+                  <ImageIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-500" />
+                  <input
+                    type="url"
+                    placeholder="Paste image URL"
+                    value={image}
+                    onChange={(e) => setImage(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#121215] border border-zinc-700/80 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-[11px] font-bold text-zinc-300 mb-1">
@@ -1544,7 +1703,11 @@ export const CustomOrderModal = ({
               </label>
               <textarea
                 rows={2}
-                placeholder="e.g. Needs UV protected acrylic glass and extra bubble wrap for gift delivery..."
+                placeholder={
+                  isGalla
+                    ? 'e.g. UV acrylic, mat border, gift wrap for delivery…'
+                    : 'e.g. Needs UV protected acrylic glass and extra bubble wrap for gift delivery...'
+                }
                 value={customNotes}
                 onChange={(e) => setCustomNotes(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-[#121215] border border-zinc-700/80 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-400 resize-none"

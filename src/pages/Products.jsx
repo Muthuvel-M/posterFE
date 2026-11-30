@@ -18,9 +18,12 @@ import { useCatalog } from '../context/CatalogContext';
 import { ProductModal } from '../components/ProductModal';
 import { formatCurrency, getProductInitial } from '../utils/formatters';
 import { api } from '../api/client';
+import { ProductAvatar } from '../components/ProductAvatar';
 import {
   isCharutaahEmail,
+  isGallaUser,
   CHARUTAAH_CATEGORIES,
+  getProductCategories,
   isSizeHidden,
 } from '../utils/businessConfig';
 import crochetImg from '../assets/crochet.jpeg';
@@ -28,14 +31,17 @@ import crochetImg from '../assets/crochet.jpeg';
 export const Products = ({ onNavigate }) => {
   const { user } = useAuth();
   const isCharutaah = isCharutaahEmail(user?.email);
+  const isGalla = isGallaUser(user?.email);
   const { showToast } = useToast();
   const {
     products,
+    settings,
     updateProductLocally,
     deleteProductLocally,
     isSyncing,
     refreshCatalog,
   } = useCatalog();
+  const categoryOptions = getProductCategories(user?.email, settings);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -157,8 +163,8 @@ export const Products = ({ onNavigate }) => {
               className="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-700/80 text-xs font-semibold text-zinc-300 focus:outline-none cursor-pointer"
             >
               <option value="all">All Categories</option>
-              {isCharutaah ? (
-                CHARUTAAH_CATEGORIES.map((cat) => (
+              {isGalla || isCharutaah ? (
+                (isGalla ? categoryOptions : CHARUTAAH_CATEGORIES).map((cat) => (
                   <option key={cat.id} value={cat.id}>
                     {cat.name}
                   </option>
@@ -172,7 +178,7 @@ export const Products = ({ onNavigate }) => {
               )}
             </select>
 
-            {!isCharutaah && (
+            {!isCharutaah && !isGalla && (
               <select
                 value={sizeFilter}
                 onChange={(e) => setSizeFilter(e.target.value)}
@@ -222,7 +228,9 @@ export const Products = ({ onNavigate }) => {
                     <td className="py-3 font-medium">
                       <div className="flex items-center gap-3">
                         <div className="w-9 h-11 rounded-lg bg-zinc-900 shrink-0 border border-zinc-800 flex items-center justify-center overflow-hidden">
-                          {isCharutaah ? (
+                          {isGalla ? (
+                            <ProductAvatar name={p.name} image={p.image} className="w-full h-full rounded-lg" textClassName="text-[11px]" />
+                          ) : isCharutaah ? (
                             p.image ? (
                               <img src={p.image} alt={p.name} className="w-full h-full object-cover" />
                             ) : (
@@ -252,7 +260,7 @@ export const Products = ({ onNavigate }) => {
                     </td>
 
                     <td className="py-3 text-center capitalize text-zinc-300 font-semibold">
-                      {isCharutaah
+                      {isGalla || isCharutaah
                         ? p.category || 'General'
                         : p.category === 'sticker'
                         ? '✨ Sticker'
@@ -263,7 +271,7 @@ export const Products = ({ onNavigate }) => {
 
                     <td className="py-3 text-center">
                       <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-zinc-800 text-zinc-300">
-                        {isCharutaah || isSizeHidden(p.category) ? '—' : p.size || 'Standard'}
+                        {isCharutaah || isGalla || isSizeHidden(p.category, user?.email) ? '—' : p.size || 'Standard'}
                       </span>
                     </td>
 

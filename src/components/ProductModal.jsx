@@ -1,39 +1,68 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Tag,
   Plus,
   Trash2,
+  Camera,
+  ImagePlus,
+  Loader2,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useCatalog } from '../context/CatalogContext';
 import { useToast } from '../context/ToastContext';
 import { useModalAnimation } from '../hooks/useModalAnimation';
 import { api } from '../api/client';
 import { getProductInitial } from '../utils/formatters';
+import { ProductAvatar } from './ProductAvatar';
 import {
   isCharutaahEmail,
+  isGallaUser,
   CHARUTAAH_CATEGORIES,
+  getProductCategories,
   isSizeHidden,
 } from '../utils/businessConfig';
+import {
+  uploadToCloudinary,
+  destroyCloudinaryAsset,
+  isCloudinaryConfigured,
+} from '../utils/cloudinaryUpload';
 import crochetImg from '../assets/crochet.jpeg';
 
-export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
+export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess, onNavigate }) => {
   const { user } = useAuth();
+  const { settings } = useCatalog();
   const isCharutaah = isCharutaahEmail(user?.email);
+  const isGalla = isGallaUser(user?.email);
+  const categoryOptions = getProductCategories(user?.email, settings);
   const { showToast } = useToast();
   const { shouldRender, isClosing, requestClose } = useModalAnimation(isOpen, onClose);
   const isEditing = Boolean(product && product._id);
 
+  const defaultCat = isGalla
+    ? (categoryOptions[0]?.name || '')
+    : isCharutaah
+      ? 'Crochet'
+      : 'Poster';
+
   // Form states matching poster & frame catalog or crochet catalog
   const [name, setName] = useState('');
-  const [category, setCategory] = useState(isCharutaah ? 'Crochet' : 'Poster');
-  const [size, setSize] = useState(isCharutaah ? '' : 'A4');
+  const [category, setCategory] = useState(defaultCat);
+  const [size, setSize] = useState(isCharutaah || isGalla ? '' : 'A4');
+  const [imageUrl, setImageUrl] = useState('');
+  const [imagePublicId, setImagePublicId] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [uploadUnavailable, setUploadUnavailable] = useState(!isCloudinaryConfigured());
+  const [imageDeleteToken, setImageDeleteToken] = useState('');
+  const fileInputRef = useRef(null);
+  const canUploadImage = isGalla && isCloudinaryConfigured() && !uploadUnavailable;
 
   // Prices & Stock
-  const [sellPrice, setSellPrice] = useState(isCharutaah ? 150 : 0);
+  const [sellPrice, setSellPrice] = useState(isCharutaah ? 150 : isGalla ? '' : 0);
   const [costPrice, setCostPrice] = useState(isCharutaah ? 50 : 0);
   const [operatingCost, setOperatingCost] = useState(0);
-  const [stock, setStock] = useState(isCharutaah ? 10 : 20);
+  const [stock, setStock] = useState(isCharutaah ? 10 : isGalla ? 10 : 20);
 
 
 
@@ -52,11 +81,21 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
   useEffect(() => {
     if (product) {
       setName(product.name || '');
-      setCategory(product.category === 'frame' ? 'Frame' : product.category || 'Poster');
-      setSize(product.size || 'A4');
-      setSellPrice(product.sellPrice ?? 0);
+      if (isGalla || isCharutaah) {
+        const matched = categoryOptions.find(
+          (c) => c.id === product.category?.toLowerCase() || c.name.toLowerCase() === product.category?.toLowerCase()
+        );
+        setCategory(matched?.name || product.category || defaultCat);
+      } else {
+        setCategory(product.category === 'frame' ? 'Frame' : product.category || 'Poster');
+      }
+      setSize(product.size || (isCharutaah || isGalla ? '' : 'A4'));
+      setImageUrl(product.image || '');
+      setImagePublicId(product.imagePublicId || '');
+      setSellPrice(product.sellPrice ?? (isGalla ? '' : 0));
       setCostPrice(product.costPrice ?? 0);
       setOperatingCost(product.operatingCost ?? 0);
+      setShowAdvanced(Boolean(product.costPrice || product.operatingCost));
       setStock(product.stock ?? 0);
       setHasVariations(Boolean(product.hasVariations));
       if (product.variations && product.variations.length > 0) {
@@ -66,17 +105,18 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
         setComboTiers(product.comboOffers);
       }
     } else {
-      // Default new product
       setName('');
-      setCategory(isCharutaah ? 'Crochet' : 'Poster');
-      setSize(isCharutaah ? '' : 'A4');
-      setSellPrice(isCharutaah ? 150 : 40);
-      setCostPrice(isCharutaah ? 50 : 15);
+      setCategory(defaultCat);
+      setSize(isCharutaah || isGalla ? '' : 'A4');
+      setImageUrl('');
+      setImagePublicId('');
+      setSellPrice(isCharutaah ? 150 : isGalla ? '' : 40);
+      setCostPrice(isCharutaah ? 50 : isGalla ? 0 : 15);
       setOperatingCost(0);
-      setStock(isCharutaah ? 15 : 25);
+      setStock(isCharutaah ? 15 : isGalla ? 10 : 25);
       setHasVariations(false);
       setVariations(
-        isCharutaah
+        isCharutaah || isGalla
           ? []
           : [
             { size: 'A4', name: 'A4 Size', sellPrice: 40, costPrice: 15, stock: 25 },
@@ -86,7 +126,7 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
       );
       setComboTiers([]);
     }
-  }, [product, isOpen, isCharutaah]);
+  }, [product, isOpen, isCharutaah, isGalla, defaultCat]);
 
   if (!isOpen) return null;
 
@@ -94,8 +134,7 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
     setCategory(cat);
     const lower = cat.toLowerCase();
 
-    if (isCharutaah) {
-      // For Charutaah, size is hidden and items don't use poster/sticker presets
+    if (isCharutaah || isGalla) {
       setSize('');
       return;
     }
@@ -206,25 +245,31 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
     try {
       setSubmitting(true);
       const catLower = category.toLowerCase();
-      const normalizedCategory = isCharutaah
-        ? catLower
-        : catLower.includes('frame')
-          ? 'frame'
-          : catLower.includes('sticker')
-            ? 'sticker'
-            : 'poster';
+      const matchedOpt = categoryOptions.find(
+        (c) => c.name.toLowerCase() === catLower || c.id === catLower
+      );
+      const normalizedCategory = isGalla
+        ? (matchedOpt?.id || catLower.replace(/\s+/g, '-'))
+        : isCharutaah
+          ? catLower
+          : catLower.includes('frame')
+            ? 'frame'
+            : catLower.includes('sticker')
+              ? 'sticker'
+              : 'poster';
 
       const payload = {
         name: name.trim(),
         category: normalizedCategory,
-        size: isCharutaah || isSizeHidden(category) ? '' : (size || 'A4'),
-        image: '',
+        size: isCharutaah || isGalla || isSizeHidden(category, user?.email) ? '' : (size || 'A4'),
+        image: imageUrl || '',
+        imagePublicId: imagePublicId || '',
         costPrice: Number(costPrice) || 0,
         sellPrice: Number(sellPrice) || 0,
         operatingCost: Number(operatingCost) || 0,
         stock: Number(stock) || 0,
-        hasVariations: isCharutaah ? false : hasVariations,
-        variations: isCharutaah ? [] : (hasVariations ? variations : []),
+        hasVariations: isCharutaah || isGalla ? false : hasVariations,
+        variations: isCharutaah || isGalla ? [] : (hasVariations ? variations : []),
         comboOffers: comboTiers,
         active: true,
       };
@@ -252,6 +297,67 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
   };
 
   const isFormValid = name.trim().length > 0 && Number(sellPrice) > 0 && stock !== '';
+
+  const handlePreviewClick = () => {
+    if (!canUploadImage || uploadingImage) return;
+    fileInputRef.current?.click();
+  };
+
+  const handleImageFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Please select an image file', 'error');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      showToast('Image must be under 8MB', 'error');
+      return;
+    }
+
+    try {
+      setUploadingImage(true);
+      const previousPublicId = imagePublicId;
+      const previousDeleteToken = imageDeleteToken;
+      const result = await uploadToCloudinary(file, 'products');
+      setImageUrl(result.url);
+      setImagePublicId(result.publicId);
+      setImageDeleteToken(result.deleteToken || '');
+      setUploadUnavailable(false);
+      if (previousPublicId && previousPublicId !== result.publicId) {
+        destroyCloudinaryAsset(previousPublicId, previousDeleteToken).catch(() => {});
+      }
+      showToast('Photo uploaded', 'success');
+    } catch (err) {
+      const msg = err.message || 'Upload failed';
+      if (/unavailable|404|503/i.test(msg)) {
+        setUploadUnavailable(true);
+        showToast('Photo upload unavailable', 'error');
+      } else {
+        showToast(msg, 'error');
+      }
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleRemoveImage = async (e) => {
+    e?.stopPropagation?.();
+    const pid = imagePublicId;
+    const token = imageDeleteToken;
+    setImageUrl('');
+    setImagePublicId('');
+    setImageDeleteToken('');
+    if (pid || token) {
+      try {
+        await destroyCloudinaryAsset(pid, token);
+      } catch (err) {
+        console.warn('Cloudinary destroy failed:', err);
+      }
+    }
+    showToast('Photo removed', 'info');
+  };
 
   if (!shouldRender) return null;
 
@@ -281,8 +387,17 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
 
         {/* Scrollable Form Body */}
         <div className="p-6 overflow-y-auto space-y-4 no-scrollbar flex-1">
-          {/* Preview Box: Asset image for Charutaah, Text initials for standard */}
-          <div className="flex justify-center">
+          {/* Preview Box — Cloudinary upload for Galla only; legacy keeps initials */}
+          <div className="flex flex-col items-center gap-2">
+            {isGalla && (
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleImageFileChange}
+              />
+            )}
             {isCharutaah ? (
               <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-3xl bg-[#1c1c22] border border-zinc-800 overflow-hidden shadow-lg relative flex items-center justify-center">
                 <img
@@ -294,6 +409,44 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
                   Preview
                 </span>
               </div>
+            ) : isGalla ? (
+              <button
+                type="button"
+                onClick={handlePreviewClick}
+                disabled={uploadingImage}
+                className="relative group cursor-pointer disabled:cursor-wait focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-3xl"
+                aria-label={imageUrl ? 'Replace product photo' : 'Upload product photo'}
+              >
+                {imageUrl ? (
+                  <img
+                    src={imageUrl}
+                    alt={name || 'Product preview'}
+                    className="w-28 h-28 sm:w-32 sm:h-32 rounded-3xl object-cover border border-zinc-700"
+                  />
+                ) : (
+                  <ProductAvatar
+                    name={name || 'Product'}
+                    image=""
+                    className="w-28 h-28 sm:w-32 sm:h-32 rounded-3xl"
+                    textClassName="text-3xl"
+                  />
+                )}
+                <span className={`absolute inset-0 rounded-3xl bg-black/50 flex flex-col items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity ${uploadingImage ? 'opacity-100' : ''}`}>
+                  {uploadingImage ? (
+                    <Loader2 className="w-6 h-6 text-white animate-spin" />
+                  ) : imageUrl ? (
+                    <Camera className="w-6 h-6 text-white" />
+                  ) : (
+                    <ImagePlus className="w-6 h-6 text-white" />
+                  )}
+                  <span className="text-[10px] font-bold text-white uppercase tracking-wider">
+                    {uploadingImage ? 'Uploading…' : imageUrl ? 'Replace' : 'Upload'}
+                  </span>
+                </span>
+                <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-sm text-[9px] font-bold text-emerald-300 uppercase tracking-wider">
+                  Preview
+                </span>
+              </button>
             ) : (
               <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-3xl bg-[#1c1c22] border border-zinc-800 flex flex-col items-center justify-center shadow-inner">
                 <span
@@ -314,6 +467,15 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
                 </span>
               </div>
             )}
+            {canUploadImage && imageUrl && !uploadingImage && (
+              <button
+                type="button"
+                onClick={handleRemoveImage}
+                className="text-[11px] font-bold text-rose-400 hover:text-rose-300 cursor-pointer"
+              >
+                Remove photo
+              </button>
+            )}
           </div>
 
           {/* Product Name * */}
@@ -325,7 +487,9 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
               type="text"
               required
               placeholder={
-                isCharutaah
+                isGalla
+                  ? 'e.g. Masala Chips, Cotton Tee, Gift Box'
+                  : isCharutaah
                   ? "e.g. Handmade Sunflower, Flower Keychain, Hair Clip"
                   : category.toLowerCase().includes('sticker')
                     ? "e.g. Anime Holographic Sticker, Chibi Character"
@@ -342,10 +506,12 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
             <label className="block text-xs font-bold text-zinc-300 mb-1.5">
               Category *
             </label>
-            {isCharutaah ? (
-              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 mb-2">
-                {CHARUTAAH_CATEGORIES.map((cat) => {
-                  const isSelected = category.toLowerCase() === cat.id.toLowerCase();
+            {isGalla || isCharutaah ? (
+              <div className={`grid gap-2 mb-2 ${isGalla ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-3 sm:grid-cols-5'}`}>
+                {(isGalla ? categoryOptions : CHARUTAAH_CATEGORIES).map((cat) => {
+                  const isSelected =
+                    category.toLowerCase() === cat.id.toLowerCase() ||
+                    category.toLowerCase() === cat.name.toLowerCase();
                   return (
                     <button
                       key={cat.id}
@@ -397,10 +563,29 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
                 </button>
               </div>
             )}
+            {isGalla && categoryOptions.length === 0 && (
+              <div className="mb-2 p-3 rounded-2xl bg-zinc-900 border border-zinc-800">
+                <p className="text-[11px] text-zinc-300 font-medium">
+                  No categories yet. Add them in Settings before creating products.
+                </p>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      requestClose();
+                      onNavigate('settings');
+                    }}
+                    className="mt-2 text-[11px] font-bold galla-text-accent cursor-pointer"
+                  >
+                    Open Settings →
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Sticker Price Presets (Only for standard poster/sticker business) */}
-          {!isCharutaah && category.toLowerCase().includes('sticker') && (
+          {!isCharutaah && !isGalla && category.toLowerCase().includes('sticker') && (
             <div className="p-3.5 rounded-2xl bg-[#1c1c22] border border-zinc-800 space-y-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 block">
                 STICKER PRICING TIER (₹15 / ₹30)
@@ -431,8 +616,8 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
             </div>
           )}
 
-          {/* Size Selector for Poster / Frame (Completely hidden for Charutaah and no-size categories) */}
-          {!isCharutaah && !isSizeHidden(category) && !category.toLowerCase().includes('sticker') && (
+          {/* Size Selector for Poster / Frame (hidden for Charutaah, Galla, and no-size categories) */}
+          {!isCharutaah && !isGalla && !isSizeHidden(category, user?.email) && !category.toLowerCase().includes('sticker') && (
             <div className="p-3.5 rounded-2xl bg-[#1c1c22] border border-zinc-800 space-y-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 block">
                 SIZE *
@@ -535,63 +720,136 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
             )}
           </div> */}
 
-          {/* Row 1: Sell Price * & Cost Price */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-zinc-300 mb-1.5">
-                Sell Price *
-              </label>
-              <input
-                type="number"
-                min="0"
-                value={sellPrice}
-                onChange={(e) => setSellPrice(e.target.value)}
-                className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-              />
-            </div>
+          {/* Sell price + stock (Galla: cost fields under Advanced) */}
+          {isGalla ? (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                    Selling price *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="0.01"
+                    value={sellPrice}
+                    onChange={(e) => setSellPrice(e.target.value)}
+                    placeholder="0"
+                    className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-base font-bold text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                    Stock *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    value={stock}
+                    onChange={(e) => setStock(e.target.value)}
+                    className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-base font-bold text-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="text-[11px] font-bold galla-text-accent cursor-pointer"
+              >
+                {showAdvanced ? 'Hide advanced' : 'Advanced — cost & operating'}
+              </button>
+              {showAdvanced && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                      Cost price
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      value={costPrice}
+                      onChange={(e) => setCostPrice(e.target.value)}
+                      className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-base font-bold text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                      Operating cost
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      value={operatingCost}
+                      onChange={(e) => setOperatingCost(e.target.value)}
+                      className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-base text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                    Sell Price *
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={sellPrice}
+                    onChange={(e) => setSellPrice(e.target.value)}
+                    className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-bold text-zinc-300 mb-1.5">
-                Cost Price
-              </label>
-              <input
-                type="number"
-                min="0"
-                value={costPrice}
-                onChange={(e) => setCostPrice(e.target.value)}
-                className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-              />
-            </div>
-          </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                    Cost Price
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={costPrice}
+                    onChange={(e) => setCostPrice(e.target.value)}
+                    className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+              </div>
 
-          {/* Row 2: Operating Cost & Stock * */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-zinc-300 mb-1.5">
-                Operating Cost
-              </label>
-              <input
-                type="number"
-                min="0"
-                value={operatingCost}
-                onChange={(e) => setOperatingCost(e.target.value)}
-                className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-              />
-            </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                    Operating Cost
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={operatingCost}
+                    onChange={(e) => setOperatingCost(e.target.value)}
+                    className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-bold text-zinc-300 mb-1.5">
-                Stock *
-              </label>
-              <input
-                type="number"
-                min="0"
-                value={stock}
-                onChange={(e) => setStock(e.target.value)}
-                className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-sm font-bold text-emerald-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
-              />
-            </div>
-          </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                    Stock *
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={stock}
+                    onChange={(e) => setStock(e.target.value)}
+                    className="w-full px-4 py-3 rounded-2xl bg-[#1c1c22] border border-zinc-800 text-sm font-bold text-emerald-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+              </div>
+            </>
+          )}
 
           {/* COMBO OFFERS Section (Exact layout from Image) */}
           {/* <div className="pt-1">
@@ -656,12 +914,20 @@ export const ProductModal = ({ isOpen, onClose, product, onSaveSuccess }) => {
             type="button"
             onClick={handleSubmit}
             disabled={submitting || !isFormValid}
-            className={`w-full py-4 px-6 rounded-2xl font-black text-base shadow-xl transition-all ${isFormValid
-              ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950 shadow-amber-400/25 active:scale-[0.98] cursor-pointer'
+            className={`w-full py-4 px-6 rounded-2xl font-black text-base shadow-xl transition-all min-h-[48px] ${isFormValid
+              ? isGalla
+                ? 'galla-btn-primary shadow-emerald-400/25 active:scale-[0.98] cursor-pointer'
+                : 'bg-amber-400 hover:bg-amber-300 text-zinc-950 shadow-amber-400/25 active:scale-[0.98] cursor-pointer'
               : 'bg-zinc-800 text-zinc-500 border border-zinc-700/60 cursor-not-allowed opacity-60'
               }`}
           >
-            {submitting ? 'Saving...' : isEditing ? 'Save Changes' : 'Add Product'}
+            {submitting
+              ? 'Saving...'
+              : !isFormValid && isGalla && !(Number(sellPrice) > 0)
+                ? 'Enter a selling price'
+                : isEditing
+                  ? 'Save Changes'
+                  : 'Add Product'}
           </button>
         </div>
       </div>

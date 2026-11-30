@@ -2,18 +2,35 @@ import React from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Sun, Moon, LogOut, Sparkles, ShieldCheck } from 'lucide-react';
-import { isCharutaahEmail } from '../utils/businessConfig';
+import {
+  isCharutaahEmail,
+  isGallaUser,
+  getBusinessBranding,
+  GALLA_BRAND,
+  GALLA_TAGLINE,
+} from '../utils/businessConfig';
 import logoImg from '../assets/2.png';
 import crochetImg from '../assets/crochet.jpeg';
 
 export const Navbar = ({ activeTab, setActiveTab, settings }) => {
   const { user, logout } = useAuth();
   const isCharutaah = isCharutaahEmail(user?.email);
+  const isGalla = isGallaUser(user?.email);
+  const branding = getBusinessBranding(user?.email, settings);
   const { isDark, toggleTheme } = useTheme();
 
-  const brandTitle = isCharutaah ? 'Charutaah POS' : (settings?.businessName ? settings.businessName.split(' ')[0] + ' POS' : 'AuraFrame POS');
-  const brandTagline = isCharutaah ? 'Handmade Crochet & Crafts Point of Sale' : (settings?.tagline || 'Posters & Framing Point of Sale');
-  const navLogo = isCharutaah ? crochetImg : logoImg;
+  const brandTitle = isCharutaah
+    ? 'Charutaah POS'
+    : isGalla
+      ? `${branding.businessName || GALLA_BRAND}`
+      : (settings?.businessName ? settings.businessName.split(' ')[0] + ' POS' : 'AuraFrame POS');
+  const brandTagline = isCharutaah
+    ? 'Handmade Crochet & Crafts Point of Sale'
+    : isGalla
+      ? (settings?.tagline || GALLA_TAGLINE)
+      : (settings?.tagline || 'Posters & Framing Point of Sale');
+  const navLogo = isCharutaah ? crochetImg : (settings?.logoUrl || logoImg);
+  const showCrm = settings?.features?.crm !== false;
 
   return (
     <header className="sticky top-0 z-30 glass-panel border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 py-3 transition-colors no-print">
@@ -90,6 +107,7 @@ export const Navbar = ({ activeTab, setActiveTab, settings }) => {
           >
             Products
           </button>
+          {showCrm && (
           <button
             onClick={() => setActiveTab('customers')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
@@ -100,6 +118,7 @@ export const Navbar = ({ activeTab, setActiveTab, settings }) => {
           >
             Customers
           </button>
+          )}
           <button
             onClick={() => setActiveTab('sales')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${

@@ -191,4 +191,10 @@ export const api = {
     const query = new URLSearchParams(params).toString();
     return request(`/income-splits/daily-splits${query ? `?${query}` : ''}`);
   },
+
+  // Cloudinary signed uploads
+  getUploadSignature: (folder = 'products') =>
+    request('/uploads/sign', { method: 'POST', body: JSON.stringify({ folder }) }),
+  destroyUpload: (publicId) =>
+    request('/uploads/destroy', { method: 'POST', body: JSON.stringify({ publicId }) }),
 };

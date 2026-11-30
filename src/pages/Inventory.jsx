@@ -15,9 +15,12 @@ import { RestockModal } from '../components/RestockModal';
 import { ProductModal } from '../components/ProductModal';
 import { formatCurrency, getProductInitial } from '../utils/formatters';
 import { api } from '../api/client';
+import { ProductAvatar } from '../components/ProductAvatar';
 import {
   isCharutaahEmail,
+  isGallaUser,
   CHARUTAAH_CATEGORIES,
+  getProductCategories,
   isSizeHidden,
 } from '../utils/businessConfig';
 import crochetImg from '../assets/crochet.jpeg';
@@ -25,16 +28,28 @@ import crochetImg from '../assets/crochet.jpeg';
 export const Inventory = () => {
   const { user } = useAuth();
   const isCharutaah = isCharutaahEmail(user?.email);
+  const isGalla = isGallaUser(user?.email);
   const { showToast } = useToast();
   const {
     products,
+    settings,
     updateProductLocally,
     deleteProductLocally,
     isSyncing,
     refreshCatalog,
   } = useCatalog();
 
-  const [activeFilter, setActiveFilter] = useState(isCharutaah ? 'crochet' : 'poster');
+  const categoryOptions = getProductCategories(user?.email, settings);
+  const [activeFilter, setActiveFilter] = useState(
+    isGalla ? (categoryOptions[0]?.id || 'all') : isCharutaah ? 'crochet' : 'poster'
+  );
+
+  useEffect(() => {
+    if (isGalla && categoryOptions.length > 0) {
+      const stillValid = categoryOptions.some((c) => c.id === activeFilter) || activeFilter === 'all';
+      if (!stillValid) setActiveFilter(categoryOptions[0].id);
+    }
+  }, [isGalla, categoryOptions, activeFilter]);
   const [selectedProductForRestock, setSelectedProductForRestock] = useState(null);
   const [editingProduct, setEditingProduct] = useState(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -62,17 +77,17 @@ export const Inventory = () => {
     updateProductLocally(saved);
   };
 
-  // Filtered Products by category ('poster', 'frame', 'sticker')
   const filteredProducts = products.filter((p) => {
+    if (!activeFilter || activeFilter === 'all') return true;
+    const cat = (p.category || '').toLowerCase();
+    if (isGalla || isCharutaah) {
+      return cat === activeFilter.toLowerCase() || cat === activeFilter.toLowerCase().replace(/-/g, ' ');
+    }
     if (activeFilter === 'poster') {
-      return !p.category || p.category.toLowerCase() === 'poster';
+      return !p.category || cat === 'poster';
     }
-    if (activeFilter === 'frame') {
-      return p.category && p.category.toLowerCase() === 'frame';
-    }
-    if (activeFilter === 'sticker') {
-      return p.category && p.category.toLowerCase() === 'sticker';
-    }
+    if (activeFilter === 'frame') return cat === 'frame';
+    if (activeFilter === 'sticker') return cat === 'sticker';
     return true;
   });
 
@@ -122,21 +137,36 @@ export const Inventory = () => {
 
       {/* Category Chips */}
       <div className="flex items-center gap-1.5 pb-1 overflow-x-auto no-scrollbar animate-card-in stagger-2">
-        {isCharutaah ? (
-          CHARUTAAH_CATEGORIES.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setActiveFilter(cat.id)}
-              className={`py-2 px-3 rounded-2xl text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                activeFilter.toLowerCase() === cat.id.toLowerCase()
-                  ? 'bg-amber-400 text-zinc-950 shadow-md shadow-amber-400/20'
-                  : 'bg-[#151518] text-zinc-400 border border-zinc-800 hover:text-white'
-              }`}
-            >
-              {cat.label}
-            </button>
-          ))
+        {isGalla || isCharutaah ? (
+          <>
+            {isGalla && (
+              <button
+                type="button"
+                onClick={() => setActiveFilter('all')}
+                className={`py-2 px-3 rounded-2xl text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeFilter === 'all'
+                    ? 'bg-amber-400 text-zinc-950 shadow-md shadow-amber-400/20'
+                    : 'bg-[#151518] text-zinc-400 border border-zinc-800 hover:text-white'
+                }`}
+              >
+                All
+              </button>
+            )}
+            {(isGalla ? categoryOptions : CHARUTAAH_CATEGORIES).map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setActiveFilter(cat.id)}
+                className={`py-2 px-3 rounded-2xl text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeFilter.toLowerCase() === cat.id.toLowerCase()
+                    ? 'bg-amber-400 text-zinc-950 shadow-md shadow-amber-400/20'
+                    : 'bg-[#151518] text-zinc-400 border border-zinc-800 hover:text-white'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </>
         ) : (
           <>
             <button
@@ -210,7 +240,9 @@ export const Inventory = () => {
                   <GripVertical className="w-4 h-4 text-zinc-600 group-hover:text-zinc-400 shrink-0" />
 
                   <div className="w-11 h-11 rounded-xl bg-zinc-900 border border-zinc-800 shrink-0 flex items-center justify-center overflow-hidden">
-                    {isCharutaah ? (
+                    {isGalla ? (
+                      <ProductAvatar name={p.name} image={p.image} className="w-full h-full rounded-xl" textClassName="text-xs" />
+                    ) : isCharutaah ? (
                       p.image ? (
                         <img src={p.image} alt={p.name} className="w-full h-full object-cover" />
                       ) : (
@@ -236,7 +268,7 @@ export const Inventory = () => {
                       {p.name}
                     </h3>
                     <p className="text-[11px] text-zinc-400 truncate">
-                      {p.sku} {(!isCharutaah && !isSizeHidden(p.category) && p.size) ? `• ${p.size}` : ''}
+                      {p.sku} {(!isCharutaah && !isGalla && !isSizeHidden(p.category, user?.email) && p.size) ? `• ${p.size}` : ''}
                     </p>
                   </div>
                 </div>
