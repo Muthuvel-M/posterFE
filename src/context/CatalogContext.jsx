@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../api/client';
+import { mergeGallaSettings } from '../utils/gallaLocalSettings';
 
 const CatalogContext = createContext(null);
 
@@ -85,7 +86,8 @@ export const CatalogProvider = ({ children }) => {
   const [settings, setSettings] = useState(() => {
     try {
       const cached = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-      return cached ? JSON.parse(cached) : null;
+      if (!cached) return null;
+      return mergeGallaSettings(JSON.parse(cached));
     } catch {
       return null;
     }
@@ -156,8 +158,29 @@ export const CatalogProvider = ({ children }) => {
     }
 
     if (data.settings) {
-      setSettings(data.settings);
-      safeSet(STORAGE_KEYS.SETTINGS, data.settings);
+      setSettings((prev) => {
+        const withLocal = mergeGallaSettings({
+          ...data.settings,
+          onboardingCompleted:
+            data.settings.onboardingCompleted === true ||
+            prev?.onboardingCompleted === true,
+          productCategories:
+            Array.isArray(data.settings.productCategories) &&
+            data.settings.productCategories.length
+              ? data.settings.productCategories
+              : prev?.productCategories || data.settings.productCategories || [],
+          features: {
+            customOrders: true,
+            crm: true,
+            ...(prev?.features || {}),
+            ...(data.settings.features || {}),
+          },
+          logoUrl: data.settings.logoUrl || prev?.logoUrl || '',
+          logoPublicId: data.settings.logoPublicId || prev?.logoPublicId || '',
+        });
+        safeSet(STORAGE_KEYS.SETTINGS, withLocal);
+        return withLocal;
+      });
     }
 
     if (Array.isArray(data.customers)) {
@@ -257,8 +280,29 @@ export const CatalogProvider = ({ children }) => {
       }
 
       if (settingsRes?.data) {
-        setSettings(settingsRes.data);
-        safeSet(STORAGE_KEYS.SETTINGS, settingsRes.data);
+        setSettings((prev) => {
+          const merged = mergeGallaSettings({
+            ...settingsRes.data,
+            onboardingCompleted:
+              settingsRes.data.onboardingCompleted === true ||
+              prev?.onboardingCompleted === true,
+            productCategories:
+              Array.isArray(settingsRes.data.productCategories) &&
+              settingsRes.data.productCategories.length
+                ? settingsRes.data.productCategories
+                : prev?.productCategories || settingsRes.data.productCategories || [],
+            features: {
+              customOrders: true,
+              crm: true,
+              ...(prev?.features || {}),
+              ...(settingsRes.data.features || {}),
+            },
+            logoUrl: settingsRes.data.logoUrl || prev?.logoUrl || '',
+            logoPublicId: settingsRes.data.logoPublicId || prev?.logoPublicId || '',
+          });
+          safeSet(STORAGE_KEYS.SETTINGS, merged);
+          return merged;
+        });
       }
 
       lastFailureAtRef.current = 0;
@@ -472,8 +516,9 @@ export const CatalogProvider = ({ children }) => {
   }, []);
 
   const updateSettingsLocally = useCallback((newSettings) => {
-    setSettings(newSettings);
-    safeSet(STORAGE_KEYS.SETTINGS, newSettings);
+    const merged = mergeGallaSettings(newSettings);
+    setSettings(merged);
+    safeSet(STORAGE_KEYS.SETTINGS, merged);
   }, []);
 
   const addCustomerLocally = useCallback((newCustomer) => {

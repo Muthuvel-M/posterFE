@@ -11,7 +11,13 @@ import { Login } from './pages/Login';
 import { HomeBento } from './pages/HomeBento';
 import { Checkout } from './pages/Checkout';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { isCharutaahEmail } from './utils/businessConfig';
+import {
+  isCharutaahEmail,
+  isGallaUser,
+  GALLA_BRAND,
+  GALLA_TAGLINE,
+  hasInstagramConfigured,
+} from './utils/businessConfig';
 import crochetImg from './assets/crochet.jpeg';
 
 // Lazy load secondary pages for ultra-lightweight initial mobile bundle
@@ -24,6 +30,7 @@ const Settings = lazy(() => import('./pages/Settings').then(m => ({ default: m.S
 const Customization = lazy(() => import('./pages/Customization').then(m => ({ default: m.Customization })));
 const Expenses = lazy(() => import('./pages/Expenses').then(m => ({ default: m.Expenses })));
 const IncomeSplits = lazy(() => import('./pages/IncomeSplits').then(m => ({ default: m.IncomeSplits })));
+const Onboarding = lazy(() => import('./pages/Onboarding').then(m => ({ default: m.Onboarding })));
 
 // Lazy load conditional dialogs
 const InstantQRModal = lazy(() => import('./components/InstantQRModal').then(m => ({ default: m.InstantQRModal })));
@@ -50,29 +57,71 @@ const MainLayout = () => {
   const [isAddProductOpen, setIsAddProductOpen] = useState(false);
   const [isRawMaterialOpen, setIsRawMaterialOpen] = useState(false);
 
-  // Dynamic favicon, app title and brand theme for Charutaah
+  const isGalla = isGallaUser(user?.email);
+  const settingsLoading = isGalla && settings === null;
+  // BE does not persist onboardingCompleted — local merge fills it in.
+  const needsOnboarding = isGalla && settings && settings.onboardingCompleted !== true;
+  const gallaHasInstagram = isGalla && hasInstagramConfigured(settings);
+  const featuresEnabled = {
+    customOrders: settings?.features?.customOrders !== false,
+    crm: settings?.features?.crm !== false,
+  };
+
+  // Dynamic favicon, app title and brand theme class (Galla vs legacy)
   useEffect(() => {
     const isCharutaah = isCharutaahEmail(user?.email);
+    const galla = isGallaUser(user?.email);
     const linkIcon = document.querySelector("link[rel*='icon']");
     const linkApple = document.querySelector("link[rel*='apple-touch-icon']");
+    const logo = settings?.logoUrl || '/logo.png';
+    const bizName = settings?.businessName?.trim();
+
+    document.documentElement.classList.toggle('brand-galla', Boolean(galla));
+    document.body.classList.toggle('brand-galla', Boolean(galla));
 
     if (isCharutaah) {
       document.title = 'Charutaah - POS';
       if (linkIcon) linkIcon.href = crochetImg;
       if (linkApple) linkApple.href = crochetImg;
+    } else if (galla) {
+      document.title = bizName
+        ? `${bizName} · ${GALLA_BRAND}`
+        : `${GALLA_BRAND} - ${GALLA_TAGLINE}`;
+      if (linkIcon) linkIcon.href = logo;
+      if (linkApple) linkApple.href = logo;
     } else {
       document.title = 'AuraFrame POS - Posters & Frames Management';
-      if (linkIcon) linkIcon.href = '/logo.png';
-      if (linkApple) linkApple.href = '/logo.png';
+      if (linkIcon) linkIcon.href = logo;
+      if (linkApple) linkApple.href = logo;
     }
-  }, [user]);
+
+    return () => {
+      document.documentElement.classList.remove('brand-galla');
+      document.body.classList.remove('brand-galla');
+    };
+  }, [user, settings?.logoUrl, settings?.businessName]);
+
+  // Block income-splits tab for Galla users; redirect disabled modules
+  useEffect(() => {
+    if (isGalla && activeTab === 'income-splits') {
+      setActiveTab('home');
+    }
+    if (activeTab === 'customers' && !featuresEnabled.crm) {
+      setActiveTab('home');
+    }
+    if (activeTab === 'customization' && !featuresEnabled.customOrders) {
+      setActiveTab('home');
+    }
+  }, [isGalla, activeTab, featuresEnabled.crm, featuresEnabled.customOrders]);
 
   if (loading) {
     return (
       <div className="min-h-screen w-full flex items-center justify-center bg-[#0c0c0e] app-safe-top">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
-          <span className="text-xs font-bold text-zinc-400">Loading AuraFrame POS...</span>
+          <div className="w-10 h-10 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+          <span className="text-xs font-bold text-zinc-400">
+            Loading {isGallaUser(user?.email) ? GALLA_BRAND : 'POS'}...
+          </span>
         </div>
       </div>
     );
@@ -82,8 +131,43 @@ const MainLayout = () => {
     return <Login />;
   }
 
+  if (settingsLoading) {
+    return (
+      <div className="min-h-screen w-full flex items-center justify-center bg-[#0c0c0e] app-safe-top">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-10 h-10 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+          <span className="text-xs font-bold text-zinc-400">Preparing your shop...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (needsOnboarding) {
+    return (
+      <Suspense fallback={<PageLoadingFallback />}>
+        <Onboarding
+          settings={settings}
+          onComplete={(updated) => {
+            updateSettingsLocally(updated);
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  const openReceipt = (sale) => {
+    if (isGalla) return;
+    showReceipt(sale);
+  };
+
   return (
-    <div className="min-h-screen bg-[#0c0c0e] text-slate-100 flex flex-col selection:bg-amber-400 selection:text-black">
+    <div
+      className={`min-h-screen bg-[#0c0c0e] text-slate-100 flex flex-col selection:text-black ${
+        isGalla
+          ? 'brand-galla selection:bg-emerald-400'
+          : 'selection:bg-amber-400'
+      }`}
+    >
       {/* Main Screen Router — safe-area clears status bar on all tabs */}
       <main className="flex-1 w-full app-safe-top">
         <ErrorBoundary onNavigateHome={() => setActiveTab('home')}>
@@ -97,7 +181,7 @@ const MainLayout = () => {
                 onOpenRawMaterial={() => setIsRawMaterialOpen(true)}
                 onOpenInstantQR={() => setIsInstantQROpen(true)}
                 onOpenInstagramQR={() => setIsInstagramQROpen(true)}
-                onOpenReceipt={(sale) => showReceipt(sale)}
+                onOpenReceipt={openReceipt}
               />
             )}
             {activeTab === 'checkout' && (
@@ -111,7 +195,7 @@ const MainLayout = () => {
             {activeTab === 'dashboard' && (
               <Suspense fallback={<PageLoadingFallback />}>
                 <Dashboard
-                  onOpenReceipt={(sale) => showReceipt(sale)}
+                  onOpenReceipt={openReceipt}
                   onNavigate={(tab) => setActiveTab(tab)}
                 />
               </Suspense>
@@ -132,10 +216,10 @@ const MainLayout = () => {
                 />
               </Suspense>
             )}
-            {activeTab === 'customers' && (
+            {activeTab === 'customers' && featuresEnabled.crm && (
               <Suspense fallback={<PageLoadingFallback />}>
                 <Customers
-                  onOpenReceipt={(sale) => showReceipt(sale)}
+                  onOpenReceipt={openReceipt}
                   onNavigate={(tab) => setActiveTab(tab)}
                 />
               </Suspense>
@@ -144,7 +228,7 @@ const MainLayout = () => {
               <Suspense fallback={<PageLoadingFallback />}>
                 <SalesHistory
                   settings={settings}
-                  onOpenReceipt={(sale) => showReceipt(sale)}
+                  onOpenReceipt={openReceipt}
                   onNavigate={(tab) => setActiveTab(tab)}
                 />
               </Suspense>
@@ -159,7 +243,7 @@ const MainLayout = () => {
                 />
               </Suspense>
             )}
-            {activeTab === 'customization' && (
+            {activeTab === 'customization' && featuresEnabled.customOrders && (
               <Suspense fallback={<PageLoadingFallback />}>
                 <Customization
                   settings={settings}
@@ -172,7 +256,7 @@ const MainLayout = () => {
                 <Expenses onNavigate={(tab) => setActiveTab(tab)} />
               </Suspense>
             )}
-            {activeTab === 'income-splits' && (
+            {activeTab === 'income-splits' && !isGalla && (
               <Suspense fallback={<PageLoadingFallback />}>
                 <IncomeSplits onNavigate={(tab) => setActiveTab(tab)} />
               </Suspense>
@@ -187,7 +271,7 @@ const MainLayout = () => {
         onSaleSuccess={() => { }}
         onNavigate={(tab) => setActiveTab(tab)}
       />
-      <ReceiptModal settings={settings} />
+      {!isGalla && <ReceiptModal settings={settings} />}
 
       <Suspense fallback={null}>
         {isInstantQROpen && (
@@ -197,7 +281,7 @@ const MainLayout = () => {
             settings={settings}
           />
         )}
-        {isInstagramQROpen && (
+        {isInstagramQROpen && (!isGalla || gallaHasInstagram) && (
           <InstagramQRModal
             isOpen={isInstagramQROpen}
             onClose={() => setIsInstagramQROpen(false)}
@@ -214,6 +298,10 @@ const MainLayout = () => {
             isOpen={isAddProductOpen}
             onClose={() => setIsAddProductOpen(false)}
             onSaveSuccess={updateProductLocally}
+            onNavigate={(tab) => {
+              setIsAddProductOpen(false);
+              setActiveTab(tab);
+            }}
           />
         )}
         {isRawMaterialOpen && (

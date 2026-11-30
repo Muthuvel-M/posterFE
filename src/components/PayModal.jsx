@@ -19,7 +19,7 @@ import { useCatalog } from '../context/CatalogContext';
 import { useToast } from '../context/ToastContext';
 import { useModalAnimation } from '../hooks/useModalAnimation';
 import { formatCurrency, generateWhatsAppReceiptUrl } from '../utils/formatters';
-import { getBusinessBranding } from '../utils/businessConfig';
+import { getBusinessBranding, isGallaUser } from '../utils/businessConfig';
 import { api } from '../api/client';
 
 const UPI_REGEX = /^[\w.\-]{2,}@[\w]{2,}$/;
@@ -42,24 +42,32 @@ export const PayModal = ({ settings, onSaleSuccess, onNavigate }) => {
 
   const { user } = useAuth();
   const branding = getBusinessBranding(user?.email, settings);
+  const isGalla = isGallaUser(user?.email);
 
   const [activeSale, setActiveSale] = useState(null);
   const [completedSaleData, setCompletedSaleData] = useState(null);
   const [isSuccessView, setIsSuccessView] = useState(false);
   const [loadingAction, setLoadingAction] = useState(null); // 'mark_paid' | 'cash'
+  const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
   const paymentCompletedRef = useRef(false);
   const initInFlightRef = useRef(false);
   const attemptIdRef = useRef(0);
   const pendingSalePromiseRef = useRef(null);
   const clientBillIdRef = useRef('');
+  const paySyncInFlightRef = useRef(false);
+  const lastPayMethodRef = useRef('upi');
 
   if (isPayModalOpen && !clientBillIdRef.current) {
     clientBillIdRef.current = 'AF-' + Date.now().toString().slice(-6);
   }
 
-  const rawUpiId = branding.upiId || settings?.upiId?.trim() || 'mmuthuvel126@ibl';
+  const rawUpiId =
+    branding.upiId ||
+    settings?.upiId?.trim() ||
+    (isGalla ? '' : 'mmuthuvel126@ibl');
   const isUpiConfigured = Boolean(rawUpiId && UPI_REGEX.test(rawUpiId));
-  const businessName = branding.businessName || settings?.businessName || 'AuraFrame26';
+  const businessName =
+    branding.businessName || settings?.businessName || (isGalla ? 'Galla' : 'AuraFrame26');
 
   const orderId = activeSale?.saleNumber || clientBillIdRef.current || 'AF-1001';
   const payable = Number(total) || 0;
@@ -80,6 +88,8 @@ export const PayModal = ({ settings, onSaleSuccess, onNavigate }) => {
       setIsSuccessView(false);
       setCompletedSaleData(null);
       setLoadingAction(null);
+      setSyncStatus('idle');
+      paySyncInFlightRef.current = false;
       return;
     }
 
@@ -180,98 +190,130 @@ export const PayModal = ({ settings, onSaleSuccess, onNavigate }) => {
 
   const handlePaymentCompleted = (completedSale) => {
     paymentCompletedRef.current = true;
-    try {
-      confetti({
-        particleCount: 100,
-        spread: 80,
-        origin: { y: 0.6 },
-        colors: ['#10b981', '#34d399', '#f59e0b', '#818cf8'],
-      });
-    } catch (e) {
-      /* confetti optional */
-    }
-
-    try {
-      deductStockForSale(completedSale);
-    } catch (e) {
-      console.warn('Local stock update failed:', e);
-    }
-
     setCompletedSaleData(completedSale);
     setIsSuccessView(true);
     setLoadingAction(null);
+
+    // Paint success first; defer confetti + localStorage work
+    setTimeout(() => {
+      try {
+        confetti({
+          particleCount: 100,
+          spread: 80,
+          origin: { y: 0.6 },
+          colors: ['#10b981', '#34d399', '#f59e0b', '#818cf8'],
+        });
+      } catch (e) {
+        /* confetti optional */
+      }
+      try {
+        deductStockForSale(completedSale);
+      } catch (e) {
+        console.warn('Local stock update failed:', e);
+      }
+    }, 0);
+
     if (onSaleSuccess) onSaleSuccess(completedSale);
   };
 
-  // "Payment Received" button handler: marks paid, decrements stock atomically
-  const handlePaymentReceived = async () => {
-    if (paymentCompletedRef.current) return;
-    try {
-      setLoadingAction('mark_paid');
-      let currentSale = activeSale;
-      if (!currentSale && pendingSalePromiseRef.current) {
-        try {
-          const res = await pendingSalePromiseRef.current;
-          if (res?.success && res.data) {
-            currentSale = res.data;
-          }
-        } catch (e) {
-          /* handled in initSaleFlow */
+  const resolvePendingSale = async () => {
+    let currentSale = activeSale;
+    if (!currentSale && pendingSalePromiseRef.current) {
+      try {
+        const res = await pendingSalePromiseRef.current;
+        if (res?.success && res.data) {
+          currentSale = res.data;
+          setActiveSale(res.data);
         }
+      } catch (e) {
+        /* handled in initSaleFlow */
       }
-      if (!currentSale?._id) {
-        showToast('Could not record payment: bill was not saved', 'error');
-        setLoadingAction(null);
-        return;
-      }
-      const res = await api.markSalePaid(currentSale._id, 'upi');
+    }
+    return currentSale;
+  };
+
+  const syncMarkPaid = async (saleId, method) => {
+    if (paySyncInFlightRef.current) return;
+    paySyncInFlightRef.current = true;
+    setSyncStatus('saving');
+    lastPayMethodRef.current = method;
+    try {
+      const res = await api.markSalePaid(saleId, method);
       if (res.success && res.data) {
-        handlePaymentCompleted(res.data);
+        setCompletedSaleData(res.data);
+        setSyncStatus('saved');
       } else {
-        showToast(res.message || 'Failed to confirm payment', 'error');
-        setLoadingAction(null);
+        setSyncStatus('error');
+        showToast(res.message || 'Payment sync failed — tap Retry', 'error');
       }
     } catch (error) {
-      showToast(error.message || 'Failed to confirm payment', 'error');
-      setLoadingAction(null);
+      setSyncStatus('error');
+      showToast(error.message || 'Payment sync failed — tap Retry', 'error');
+    } finally {
+      paySyncInFlightRef.current = false;
     }
   };
 
-  // "Cash" payment handler: marks paid with cash method, decrements stock
-  const handleCashPayment = async () => {
+  const confirmPaymentOptimistic = async (method) => {
     if (paymentCompletedRef.current) return;
-    try {
-      setLoadingAction('cash');
-      let currentSale = activeSale;
-      if (!currentSale && pendingSalePromiseRef.current) {
-        try {
-          const res = await pendingSalePromiseRef.current;
-          if (res?.success && res.data) {
-            currentSale = res.data;
-          }
-        } catch (e) {
-          /* handled in initSaleFlow */
+    paymentCompletedRef.current = true;
+    lastPayMethodRef.current = method;
+    setLoadingAction(method === 'cash' ? 'cash' : 'mark_paid');
+
+    const optimisticSale = {
+      ...(activeSale || {}),
+      _id: activeSale?._id,
+      saleNumber: activeSale?.saleNumber || clientBillIdRef.current,
+      paymentStatus: 'paid',
+      paymentMethod: method,
+      total: activeSale?.total ?? payable,
+      items: activeSale?.items || cartItems,
+      customerSnapshot: activeSale?.customerSnapshot || {
+        name: customer?.name || 'Walk-in Customer',
+        phone: customer?.phone || '',
+      },
+      createdAt: activeSale?.createdAt || new Date().toISOString(),
+    };
+
+    handlePaymentCompleted(optimisticSale);
+    setSyncStatus('saving');
+
+    // Background: ensure pending bill exists, then mark paid
+    (async () => {
+      try {
+        const currentSale = await resolvePendingSale();
+        if (!currentSale?._id) {
+          setSyncStatus('error');
+          showToast('Bill was not saved — tap Retry after reconnecting', 'error');
+          return;
         }
+        await syncMarkPaid(currentSale._id, method);
+      } catch (error) {
+        setSyncStatus('error');
+        showToast(error.message || 'Payment sync failed — tap Retry', 'error');
       }
+    })();
+  };
+
+  const handlePaymentReceived = () => confirmPaymentOptimistic('upi');
+  const handleCashPayment = () => confirmPaymentOptimistic('cash');
+
+  const handleRetrySync = async () => {
+    const saleId = completedSaleData?._id || activeSale?._id;
+    if (!saleId) {
+      const currentSale = await resolvePendingSale();
       if (!currentSale?._id) {
-        showToast('Could not record cash payment: bill was not saved', 'error');
-        setLoadingAction(null);
+        showToast('No bill to sync yet', 'error');
         return;
       }
-      const res = await api.markSalePaid(currentSale._id, 'cash');
-      if (res.success && res.data) {
-        handlePaymentCompleted(res.data);
-      } else {
-        showToast(res.message || 'Failed to record cash payment', 'error');
-        setLoadingAction(null);
-      }
-    } catch (error) {
-      showToast(error.message || 'Failed to record cash payment', 'error');
-      setLoadingAction(null);
+      await syncMarkPaid(currentSale._id, lastPayMethodRef.current);
+      return;
     }
+    await syncMarkPaid(saleId, lastPayMethodRef.current);
   };
 
   const handleViewReceipt = () => {
+    if (isGalla) return;
     if (completedSaleData) {
       const saleToOpen = completedSaleData;
       requestClose();
@@ -353,28 +395,60 @@ export const PayModal = ({ settings, onSaleSuccess, onNavigate }) => {
           <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
             Payment Received!
           </h2>
-          <p className="text-sm font-semibold text-zinc-400 mt-1 mb-8">
+          <p className="text-sm font-semibold text-zinc-400 mt-1">
             {formatCurrency(paidAmount)} · {custDisplayName}
           </p>
+          <div className="mt-2 mb-6 min-h-[20px]">
+            {syncStatus === 'saving' && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold galla-text-info text-sky-400">
+                <span className="w-3 h-3 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
+                Saving…
+              </span>
+            )}
+            {syncStatus === 'saved' && (
+              <span className="text-[11px] font-bold galla-text-success text-emerald-400">Saved</span>
+            )}
+            {syncStatus === 'error' && (
+              <button
+                type="button"
+                onClick={handleRetrySync}
+                className="text-[11px] font-bold galla-text-danger text-rose-400 underline cursor-pointer"
+              >
+                Sync failed — Retry
+              </button>
+            )}
+          </div>
 
-          {/* 3 Action Buttons */}
           <div className="w-full space-y-3">
-            <button
-              type="button"
-              onClick={handleViewReceipt}
-              className="w-full py-4 px-5 rounded-2xl bg-[#f59e0b] hover:bg-[#d97706] text-zinc-950 font-black text-sm sm:text-base shadow-lg shadow-amber-500/20 active:scale-[0.98] transition-all cursor-pointer"
-            >
-              View Receipt
-            </button>
+            {isGalla ? (
+              <button
+                type="button"
+                onClick={handleSendWhatsApp}
+                className="w-full py-4 px-5 rounded-2xl galla-btn-primary text-sm sm:text-base flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <MessageCircle className="w-5 h-5" />
+                <span>Share on WhatsApp</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleViewReceipt}
+                  className="w-full py-4 px-5 rounded-2xl bg-[#f59e0b] hover:bg-[#d97706] text-zinc-950 font-black text-sm sm:text-base shadow-lg shadow-amber-500/20 active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  View Receipt
+                </button>
 
-            <button
-              type="button"
-              onClick={handleSendWhatsApp}
-              className="w-full py-4 px-5 rounded-2xl bg-[#22c55e] hover:bg-emerald-500 text-white font-black text-sm sm:text-base flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition-all cursor-pointer"
-            >
-              <MessageCircle className="w-5 h-5 fill-white text-[#22c55e]" />
-              <span>Send WhatsApp</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={handleSendWhatsApp}
+                  className="w-full py-4 px-5 rounded-2xl bg-[#22c55e] hover:bg-emerald-500 text-white font-black text-sm sm:text-base flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <MessageCircle className="w-5 h-5 fill-white text-[#22c55e]" />
+                  <span>Send WhatsApp</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -398,9 +472,12 @@ export const PayModal = ({ settings, onSaleSuccess, onNavigate }) => {
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-md no-print ${
         isClosing ? 'animate-modal-backdrop-out' : 'animate-modal-backdrop-in'
       }`}
-      onClick={handleDismissUnpaid}
+      role="presentation"
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Collect payment"
         className={`w-full max-w-md rounded-t-[32px] sm:rounded-[32px] bg-[#141417] border border-zinc-800/90 shadow-2xl overflow-hidden text-white ${
           isClosing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'
         }`}
@@ -409,19 +486,22 @@ export const PayModal = ({ settings, onSaleSuccess, onNavigate }) => {
         {/* Top Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800 bg-zinc-900/60">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-amber-400 to-yellow-300 flex items-center justify-center text-zinc-950 font-black shadow-md shadow-amber-400/20">
+            <div className={`w-8 h-8 rounded-xl bg-gradient-to-tr ${isGalla ? 'from-emerald-400 to-teal-300 shadow-emerald-400/20' : 'from-amber-400 to-yellow-300 shadow-amber-400/20'} flex items-center justify-center text-zinc-950 font-black shadow-md`}>
               <QrCode className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-black text-white">Direct UPI Payment</h3>
+              <h3 className="text-sm sm:text-base font-black text-white">
+                {isGalla ? 'Collect Payment' : 'Direct UPI Payment'}
+              </h3>
               <p className="text-[11px] text-zinc-400 font-mono">Order ID: {orderId}</p>
             </div>
           </div>
 
           <button
             onClick={handleDismissUnpaid}
-            className="p-1.5 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
-            title="Cancel"
+            className="w-11 h-11 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer flex items-center justify-center"
+            title="Cancel payment"
+            aria-label="Cancel payment"
           >
             <X className="w-5 h-5" />
           </button>
@@ -520,32 +600,34 @@ export const PayModal = ({ settings, onSaleSuccess, onNavigate }) => {
               )}
             </button>
 
-            {/* 2. Cash & Cancel Row */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={handleCashPayment}
-                disabled={loadingAction !== null}
-                className="py-3 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {loadingAction === 'cash' ? (
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <>
-                    <Banknote className="w-4 h-4 text-emerald-400" />
-                    <span>Pay with Cash</span>
-                  </>
-                )}
-              </button>
+            {/* Cash equal-weight with UPI receive; Cancel is explicit only */}
+            <button
+              type="button"
+              onClick={handleCashPayment}
+              disabled={loadingAction !== null}
+              className={`w-full py-3.5 px-4 rounded-2xl font-black text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 ${
+                isGalla
+                  ? 'galla-btn-secondary border border-zinc-700'
+                  : 'bg-zinc-800 hover:bg-zinc-700 text-white'
+              }`}
+            >
+              {loadingAction === 'cash' ? (
+                <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              ) : (
+                <>
+                  <Banknote className={`w-4 h-4 ${isGalla ? 'galla-text-accent' : 'text-emerald-400'}`} />
+                  <span>Paid with Cash</span>
+                </>
+              )}
+            </button>
 
-              <button
-                type="button"
-                onClick={handleDismissUnpaid}
-                className="py-3 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white font-bold text-xs transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleDismissUnpaid}
+              className="w-full py-3 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white font-bold text-xs transition-colors cursor-pointer min-h-[44px]"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       </div>

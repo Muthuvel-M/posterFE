@@ -31,7 +31,17 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../api/client';
 import { DEFAULT_FREE_OFFER, normalizeFreeOffer } from '../utils/freeOffer';
-import { isCharutaahEmail, CHARUTAAH_INSTAGRAM_URL } from '../utils/businessConfig';
+import {
+  isCharutaahEmail,
+  isGallaUser,
+  CHARUTAAH_INSTAGRAM_URL,
+  GALLA_BRAND,
+  GALLA_TAGLINE,
+  GALLA_DEVELOPER,
+  normalizeInstagramHandle,
+  instagramUrlFromHandle,
+} from '../utils/businessConfig';
+import { writeGallaOnboardingCompleted, writeGallaSettingsExtras } from '../utils/gallaLocalSettings';
 import {
   ALLOCATION_KEYS,
   ALLOCATION_LABELS,
@@ -48,6 +58,7 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
 
   const user = propUser || authUser;
   const isCharutaah = isCharutaahEmail(user?.email);
+  const isGalla = isGallaUser(user?.email);
 
   const [formData, setFormData] = useState({
     businessName: '',
@@ -55,6 +66,7 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
     upiId: '',
     secondaryUpiId: '',
     instagramUrl: '',
+    instagramHandle: '',
     phone: '',
     tagline: '',
     address: '',
@@ -69,11 +81,18 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
     floatingCalculator: false,
     lowStockThreshold: 5,
     freeOffer: DEFAULT_FREE_OFFER,
+    productCategories: [],
+    onboardingCompleted: false,
+    features: { customOrders: true, crm: true },
+    logoUrl: '',
+    logoPublicId: '',
   });
+  const [newCategory, setNewCategory] = useState('');
 
   const [incomeSplit, setIncomeSplit] = useState({ ...DEFAULT_INCOME_SPLIT });
   const [submitting, setSubmitting] = useState(false);
   const [savingSplit, setSavingSplit] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   const [customCategories, setCustomCategories] = useState(() => {
     try {
@@ -165,35 +184,66 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
 
   useEffect(() => {
     if (settings) {
+      const handle =
+        normalizeInstagramHandle(settings.instagramHandle) ||
+        normalizeInstagramHandle(settings.instagramUrl);
+
+      let businessName = settings.businessName || '';
+      if (isGalla) {
+        businessName = settings.businessName || GALLA_BRAND;
+      } else if (
+        settings.businessName &&
+        !settings.businessName.includes('Muthuvel') &&
+        !settings.businessName.includes('Aura')
+      ) {
+        businessName = settings.businessName;
+      } else {
+        businessName = isCharutaah ? 'Charutaah' : 'AuraFrame26';
+      }
+
       setFormData((prev) => ({
         ...prev,
-        businessName:
-          settings.businessName && !settings.businessName.includes('Muthuvel') && !settings.businessName.includes('Aura')
-            ? settings.businessName
-            : isCharutaah
-            ? 'Charutaah'
-            : 'AuraFrame26',
+        businessName,
         paymentMode: settings.paymentMode || 'direct',
-        upiId: isCharutaah
-          ? (settings.upiId && !settings.upiId.includes('muthuvel') ? settings.upiId : '')
-          : (settings.upiId || ''),
+        upiId: isGalla
+          ? (settings.upiId || '')
+          : isCharutaah
+            ? (settings.upiId && !settings.upiId.includes('muthuvel') ? settings.upiId : '')
+            : (settings.upiId || ''),
         secondaryUpiId: settings.secondaryUpiId || '',
-        instagramUrl: isCharutaah
-          ? (settings.instagramUrl && !settings.instagramUrl.includes('aura.frame') ? settings.instagramUrl : '')
-          : (settings.instagramUrl || 'https://www.instagram.com/aura.frame26/'),
-        phone: isCharutaah
-          ? (settings.phone && !settings.phone.includes('9876543210') ? settings.phone : '')
-          : (settings.phone || '+91 9876543210'),
-        tagline: isCharutaah
-          ? (settings.tagline && !settings.tagline.toLowerCase().includes('poster') ? settings.tagline : '')
-          : (settings.tagline || 'Posters & Custom Framing'),
+        instagramHandle: handle,
+        instagramUrl: isGalla
+          ? (handle ? instagramUrlFromHandle(handle) : '')
+          : isCharutaah
+            ? (settings.instagramUrl && !settings.instagramUrl.includes('aura.frame') ? settings.instagramUrl : '')
+            : (settings.instagramUrl || 'https://www.instagram.com/aura.frame26/'),
+        phone: isGalla
+          ? (settings.phone || '')
+          : isCharutaah
+            ? (settings.phone && !settings.phone.includes('9876543210') ? settings.phone : '')
+            : (settings.phone || '+91 9876543210'),
+        tagline: isGalla
+          ? (settings.tagline || GALLA_TAGLINE)
+          : isCharutaah
+            ? (settings.tagline && !settings.tagline.toLowerCase().includes('poster') ? settings.tagline : '')
+            : (settings.tagline || 'Posters & Custom Framing'),
         address: settings.address || '',
         currency: settings.currency || 'INR',
-        receiptFooterNote: isCharutaah
-          ? (settings.receiptFooterNote && !settings.receiptFooterNote.includes('Aura') ? settings.receiptFooterNote : '')
-          : (settings.receiptFooterNote || 'Thank you for shopping!'),
+        receiptFooterNote: isGalla
+          ? (settings.receiptFooterNote || '')
+          : isCharutaah
+            ? (settings.receiptFooterNote && !settings.receiptFooterNote.includes('Aura') ? settings.receiptFooterNote : '')
+            : (settings.receiptFooterNote || 'Thank you for shopping!'),
         lowStockThreshold: settings.lowStockThreshold || 5,
         freeOffer: normalizeFreeOffer(settings.freeOffer),
+        productCategories: Array.isArray(settings.productCategories) ? settings.productCategories : [],
+        onboardingCompleted: settings.onboardingCompleted === true,
+        features: {
+          customOrders: settings.features?.customOrders !== false,
+          crm: settings.features?.crm !== false,
+        },
+        logoUrl: settings.logoUrl || '',
+        logoPublicId: settings.logoPublicId || '',
       }));
       if (settings.incomeSplit) {
         setIncomeSplit({
@@ -204,7 +254,7 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
         });
       }
     }
-  }, [settings, isCharutaah]);
+  }, [settings, isCharutaah, isGalla]);
 
   useEffect(() => {
     api
@@ -259,17 +309,71 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
       showToast('Invalid UPI ID format. Expected format: name@bank (e.g. store@okhdfcbank)', 'error');
       return;
     }
+    if (isGalla && (!formData.productCategories || formData.productCategories.length < 1)) {
+      showToast('Add at least one product category', 'error');
+      return;
+    }
     const freeOffer = normalizeFreeOffer(formData.freeOffer);
-    if (freeOffer.tiers.some((tier) => tier.buyQty <= tier.freeQty)) {
+    if (!isGalla && freeOffer.tiers.some((tier) => tier.buyQty <= tier.freeQty)) {
       showToast('Buy quantity must be greater than the free quantity', 'error');
       return;
     }
+    const handle = normalizeInstagramHandle(formData.instagramHandle || formData.instagramUrl);
     try {
       setSubmitting(true);
-      const res = await api.updateSettings({ ...formData, freeOffer });
+      const payload = {
+        ...formData,
+        freeOffer: isGalla ? { ...freeOffer, enabled: false } : freeOffer,
+        instagramHandle: handle,
+        instagramUrl: handle ? instagramUrlFromHandle(handle) : (isGalla ? '' : formData.instagramUrl),
+        productCategories: isGalla ? formData.productCategories : formData.productCategories,
+        onboardingCompleted: isGalla ? true : formData.onboardingCompleted,
+        tagline: formData.tagline || (isGalla ? GALLA_TAGLINE : formData.tagline),
+      };
+      if (isGalla) {
+        writeGallaOnboardingCompleted(undefined, true);
+        writeGallaSettingsExtras({
+          onboardingCompleted: true,
+          businessName: payload.businessName,
+          upiId: payload.upiId,
+          productCategories: payload.productCategories || [],
+          features: payload.features,
+          logoUrl: payload.logoUrl || '',
+          logoPublicId: payload.logoPublicId || '',
+          instagramHandle: handle,
+          instagramUrl: payload.instagramUrl || '',
+          tagline: payload.tagline,
+        });
+      }
+      const res = await api.updateSettings(
+        isGalla
+          ? {
+              businessName: payload.businessName,
+              upiId: payload.upiId || '',
+              tagline: payload.tagline || '',
+              phone: payload.phone || '',
+              address: payload.address || '',
+              currency: payload.currency,
+              lowStockThreshold: Number(payload.lowStockThreshold) || 5,
+              receiptFooterNote: payload.receiptFooterNote || '',
+              instagramUrl: payload.instagramUrl || '',
+            }
+          : payload
+      );
       if (res.success) {
         showToast('Settings saved successfully', 'success');
-        if (onSettingsUpdated) onSettingsUpdated(res.data);
+        if (onSettingsUpdated) {
+          onSettingsUpdated({
+            ...payload,
+            ...(res.data || {}),
+            productCategories: payload.productCategories,
+            onboardingCompleted: isGalla ? true : (res.data?.onboardingCompleted ?? payload.onboardingCompleted),
+            features: payload.features,
+            instagramHandle: handle,
+            logoUrl: payload.logoUrl,
+            logoPublicId: payload.logoPublicId,
+          });
+        }
       }
     } catch (error) {
       showToast(error.message || 'Failed to update settings', 'error');
@@ -278,11 +382,41 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
     }
   };
 
+  const addProductCategory = () => {
+    const name = newCategory.trim();
+    if (!name) return;
+    if (formData.productCategories.some((c) => c.toLowerCase() === name.toLowerCase())) {
+      showToast('Category already exists', 'info');
+      return;
+    }
+    setFormData({
+      ...formData,
+      productCategories: [...formData.productCategories, name],
+    });
+    setNewCategory('');
+  };
+
+  const removeProductCategory = (name) => {
+    setFormData({
+      ...formData,
+      productCategories: formData.productCategories.filter((c) => c !== name),
+    });
+  };
+
 
   const handleLogout = () => {
+    if (isGalla) {
+      setLogoutConfirmOpen(true);
+      return;
+    }
     if (window.confirm('Are you sure you want to sign out?')) {
       logout();
     }
+  };
+
+  const confirmLogout = () => {
+    setLogoutConfirmOpen(false);
+    logout();
   };
 
   const handleExportData = async () => {
@@ -323,14 +457,17 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
     }
   };
 
-  const userName = user?.name || (isCharutaah ? (formData.businessName || 'Charutaah') : (formData.businessName || 'Muthuvel M'));
-  const userEmail = user?.email || (isCharutaah ? 'Bhuvaneswaripragallapati@gmail.com' : 'mmuthuvel126@gmail.com');
+  const userName =
+    user?.name ||
+    formData.businessName ||
+    (isGalla ? GALLA_BRAND : isCharutaah ? 'Charutaah' : 'Muthuvel M');
+  const userEmail = user?.email || '';
   const userInitials = userName
     .split(' ')
     .map((n) => n[0])
     .join('')
     .toUpperCase()
-    .slice(0, 2) || (isCharutaah ? 'CH' : 'MU');
+    .slice(0, 2) || (isGalla ? 'GA' : isCharutaah ? 'CH' : 'MU');
 
   const accentColors = [
     { id: 'purple', class: 'bg-[#818cf8]' },
@@ -343,7 +480,7 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
   ];
 
   return (
-    <div className="max-w-xl mx-auto px-4 sm:px-6 py-5 pb-32 space-y-5 text-white">
+    <div className={`max-w-xl mx-auto px-4 sm:px-6 py-5 space-y-5 text-white ${isGalla ? 'pb-40' : 'pb-32'}`}>
       {/* ─────────────────────────────────────────────────────────────
           TOP HEADER: Settings Title & Save Button (Image 1)
          ───────────────────────────────────────────────────────────── */}
@@ -352,13 +489,15 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
           Settings
         </h1>
 
-        <button
-          onClick={handleSubmit}
-          disabled={submitting}
-          className="px-4 py-1.5 rounded-xl bg-zinc-800/95 hover:bg-zinc-700/90 text-amber-300 font-bold border border-zinc-700/80 text-xs shadow-sm active:scale-95 transition-all cursor-pointer disabled:opacity-60"
-        >
-          {submitting ? 'Saving...' : 'Save'}
-        </button>
+        {!isGalla && (
+          <button
+            onClick={handleSubmit}
+            disabled={submitting}
+            className="px-4 py-1.5 rounded-xl bg-zinc-800/95 hover:bg-zinc-700/90 text-amber-300 font-bold border border-zinc-700/80 text-xs shadow-sm active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+          >
+            {submitting ? 'Saving...' : 'Save'}
+          </button>
+        )}
       </div>
 
       {/* ─────────────────────────────────────────────────────────────
@@ -367,7 +506,11 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
       <div className="p-4 rounded-3xl bg-[#1c1c22] border border-zinc-800/80 flex items-center gap-4 shadow-lg animate-card-in stagger-2">
         {/* Avatar with Edit Pencil Badge */}
         <div className="relative shrink-0">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-amber-400 to-yellow-300 text-zinc-950 font-black text-xl flex items-center justify-center shadow-lg shadow-amber-400/20">
+          <div className={`w-14 h-14 rounded-2xl bg-gradient-to-tr text-zinc-950 font-black text-xl flex items-center justify-center shadow-lg ${
+            isGalla
+              ? 'from-emerald-400 to-teal-300 shadow-emerald-400/20'
+              : 'from-amber-400 to-yellow-300 shadow-amber-400/20'
+          }`}>
             {userInitials}
           </div>
           <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center text-zinc-300 shadow-sm">
@@ -488,7 +631,7 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
 
           <div className="h-px bg-zinc-800/80" />
 
-          {/* Instagram Link */}
+          {/* Instagram */}
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-amber-400/10 border border-amber-400/20 flex items-center justify-center text-amber-400 shrink-0">
               <InstagramIcon className="w-4 h-4" />
@@ -496,7 +639,7 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
             <div className="flex-1">
               <div className="flex items-center justify-between mb-0.5">
                 <label className="text-[10px] uppercase font-bold text-zinc-400 block">
-                  Instagram Link
+                  {isGalla ? 'Instagram ID' : 'Instagram Link'}
                 </label>
                 {isCharutaah && !formData.instagramUrl && (
                   <button
@@ -508,13 +651,31 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
                   </button>
                 )}
               </div>
-              <input
-                type="url"
-                value={formData.instagramUrl}
-                onChange={(e) => setFormData({ ...formData, instagramUrl: e.target.value })}
-                placeholder={isCharutaah ? 'https://www.instagram.com/charutaah.in' : 'https://www.instagram.com/aura.frame26/'}
-                className="w-full bg-transparent text-sm text-zinc-200 focus:outline-none placeholder:text-zinc-600"
-              />
+              {isGalla ? (
+                <div className="relative">
+                  <span className="absolute left-0 top-1/2 -translate-y-1/2 text-zinc-500 text-sm">@</span>
+                  <input
+                    type="text"
+                    value={formData.instagramHandle || ''}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        instagramHandle: e.target.value.replace(/^@+/, ''),
+                      })
+                    }
+                    placeholder="yourshop"
+                    className="w-full pl-5 bg-transparent text-sm text-zinc-200 focus:outline-none placeholder:text-zinc-600"
+                  />
+                </div>
+              ) : (
+                <input
+                  type="url"
+                  value={formData.instagramUrl}
+                  onChange={(e) => setFormData({ ...formData, instagramUrl: e.target.value })}
+                  placeholder={isCharutaah ? 'https://www.instagram.com/charutaah.in' : 'https://www.instagram.com/aura.frame26/'}
+                  className="w-full bg-transparent text-sm text-zinc-200 focus:outline-none placeholder:text-zinc-600"
+                />
+              )}
             </div>
           </div>
 
@@ -548,9 +709,63 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
         </div>
       </div>
 
+      {/* Categories editor — Galla only */}
+      {isGalla && (
+        <div className="space-y-2 animate-card-in stagger-4">
+          <h2 className="text-[11px] font-black uppercase tracking-widest text-zinc-400 px-1">
+            PRODUCT CATEGORIES
+          </h2>
+          <div className="p-4 rounded-3xl bg-[#1c1c22] border border-zinc-800/80 space-y-3 shadow-lg">
+            <p className="text-[11px] text-zinc-400">
+              These categories appear in inventory and sell screens.
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addProductCategory();
+                  }
+                }}
+                placeholder="Add category…"
+                className="flex-1 px-3.5 py-2.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 text-sm text-white focus:outline-none focus:ring-1 focus:ring-emerald-400"
+              />
+              <button
+                type="button"
+                onClick={addProductCategory}
+                className="px-3 rounded-2xl bg-emerald-500 text-zinc-950 font-bold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(formData.productCategories || []).map((cat) => (
+                <span
+                  key={cat}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-800 text-xs font-bold text-white border border-zinc-700"
+                >
+                  {cat}
+                  <button
+                    type="button"
+                    onClick={() => removeProductCategory(cat)}
+                    className="text-zinc-400 hover:text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ─────────────────────────────────────────────────────────────
-          SECTION: RECEIPT & BRANDING (Image 2)
+          SECTION: RECEIPT & BRANDING (legacy only)
          ───────────────────────────────────────────────────────────── */}
+      {!isGalla && (
       <div className="space-y-2 animate-card-in stagger-4">
         <h2 className="text-[11px] font-black uppercase tracking-widest text-zinc-400 px-1">
           RECEIPT & BRANDING
@@ -646,10 +861,12 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
           </div>
         </div>
       </div>
+      )}
 
       {/* ─────────────────────────────────────────────────────────────
-          SECTION: WEEKEND INCOME SPLIT
+          SECTION: WEEKEND INCOME SPLIT (legacy only)
          ───────────────────────────────────────────────────────────── */}
+      {!isGalla && (
       <div className="space-y-2 animate-card-in stagger-4">
         <div className="flex items-center justify-between px-1">
           <h2 className="text-[11px] font-black uppercase tracking-widest text-zinc-400">
@@ -834,10 +1051,83 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
           )}
         </div>
       </div>
+      )}
+
+      {/* Feature modules */}
+      <div className="space-y-2 animate-card-in stagger-5">
+        <h2 className="text-[11px] font-black uppercase tracking-widest text-zinc-400 px-1">
+          MODULES
+        </h2>
+        <div className="p-4 rounded-3xl bg-[#1c1c22] border border-zinc-800/80 space-y-4 shadow-lg">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs sm:text-sm font-semibold text-white">Custom Orders</p>
+              <p className="text-[11px] text-zinc-400">Show custom order screen on Home</p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setFormData({
+                  ...formData,
+                  features: {
+                    ...formData.features,
+                    customOrders: !formData.features?.customOrders,
+                  },
+                })
+              }
+              className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${
+                formData.features?.customOrders !== false
+                  ? isGalla
+                    ? 'bg-emerald-400'
+                    : 'bg-amber-400'
+                  : 'bg-zinc-800'
+              }`}
+            >
+              <span
+                className={`w-4 h-4 rounded-full bg-white absolute top-1 transition-transform ${
+                  formData.features?.customOrders !== false ? 'left-6' : 'left-1'
+                }`}
+              />
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs sm:text-sm font-semibold text-white">Customers (CRM)</p>
+              <p className="text-[11px] text-zinc-400">Show customer directory & CRM</p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setFormData({
+                  ...formData,
+                  features: {
+                    ...formData.features,
+                    crm: !formData.features?.crm,
+                  },
+                })
+              }
+              className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${
+                formData.features?.crm !== false
+                  ? isGalla
+                    ? 'bg-emerald-400'
+                    : 'bg-amber-400'
+                  : 'bg-zinc-800'
+              }`}
+            >
+              <span
+                className={`w-4 h-4 rounded-full bg-white absolute top-1 transition-transform ${
+                  formData.features?.crm !== false ? 'left-6' : 'left-1'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* ─────────────────────────────────────────────────────────────
-          SECTION: CRM (Image 2)
+          SECTION: CRM
          ───────────────────────────────────────────────────────────── */}
+      {formData.features?.crm !== false && (
       <div className="space-y-2 animate-card-in stagger-5">
         <h2 className="text-[11px] font-black uppercase tracking-widest text-zinc-400 px-1">CRM</h2>
 
@@ -858,7 +1148,9 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
           <ChevronRight className="w-4 h-4 text-zinc-400 group-hover:translate-x-0.5 transition-transform" />
         </div>
       </div>
+      )}
 
+      {!isGalla && (
       <div className="space-y-2 animate-card-in stagger-5">
         <h2 className="text-[11px] font-black uppercase tracking-widest text-zinc-400 px-1">
           FREE OFFER
@@ -935,6 +1227,7 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
           ))}
         </div>
       </div>
+      )}
 
       {/* ─────────────────────────────────────────────────────────────
           SECTION: INVENTORY (Image 3)
@@ -1026,9 +1319,68 @@ export const Settings = ({ user: propUser, settings, onSettingsUpdated, onNaviga
       {/* Footer Text */}
       <div className="text-center pt-2 pb-4">
         <p className="text-[11px] font-medium text-zinc-400">
-          {isCharutaah ? 'Charutaah' : 'AuraFrame'} POS v1.0.0 · Made with care
+          {isGalla
+            ? `${GALLA_BRAND} · Developed by ${GALLA_DEVELOPER}`
+            : isCharutaah
+              ? 'Charutaah POS v1.0.0 · Made with care'
+              : 'AuraFrame POS v1.0.0 · Made with care'}
         </p>
       </div>
+
+      {/* Galla sticky save bar */}
+      {isGalla && (
+        <div className="fixed above-bottom-nav left-0 right-0 z-30 px-4 pointer-events-none">
+          <div className="max-w-xl mx-auto pointer-events-auto p-3 rounded-2xl bg-[#141418]/95 backdrop-blur-xl border border-zinc-800 shadow-2xl flex items-center gap-3">
+            <p className="flex-1 text-[11px] text-zinc-400 font-medium">
+              Changes apply when you save
+            </p>
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={submitting}
+              className="galla-btn-primary px-5 text-sm shadow-lg shadow-emerald-500/20 disabled:opacity-60 cursor-pointer"
+            >
+              {submitting ? 'Saving…' : 'Save settings'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Galla in-app logout confirm */}
+      {isGalla && logoutConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          role="presentation"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm sign out"
+            className="w-full max-w-sm rounded-3xl bg-[#141418] border border-zinc-800 p-6 shadow-2xl space-y-4"
+          >
+            <h3 className="text-base font-black text-white">Sign out?</h3>
+            <p className="text-sm text-zinc-400">
+              You will need to sign in again to manage your shop.
+            </p>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setLogoutConfirmOpen(false)}
+                className="galla-btn-secondary px-4 text-sm cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmLogout}
+                className="galla-btn-danger px-4 text-sm cursor-pointer"
+              >
+                Sign out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

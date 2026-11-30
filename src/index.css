@@ -308,3 +308,150 @@
   animation: bottomBarSlideIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* ─────────────────────────────────────────────────────────────
+   Galla semantic theme (non-legacy only)
+   Prefer .galla-* utilities. Narrow amber→CTA remap excludes .galla-warn.
+   Legacy screens never get .brand-galla.
+   ───────────────────────────────────────────────────────────── */
+html.brand-galla,
+body.brand-galla,
+.brand-galla {
+  --galla-cta: #34d399;
+  --galla-cta-strong: #10b981;
+  --galla-cta-soft: #6ee7b7;
+  --galla-cta-dim: #064e3b;
+  --galla-warn: #fbbf24;
+  --galla-warn-strong: #f59e0b;
+  --galla-danger: #f43f5e;
+  --galla-success: #34d399;
+  --galla-info: #38bdf8;
+  --galla-surface: #141418;
+  --galla-surface-2: #1c1c22;
+}
+
+html.brand-galla ::selection,
+.brand-galla ::selection {
+  background-color: var(--galla-cta) !important;
+  color: #09090b !important;
+}
+
+/* Semantic utilities */
+.galla-btn-primary {
+  background-color: var(--galla-cta);
+  color: #09090b;
+  font-weight: 800;
+  min-height: 44px;
+  border-radius: 1rem;
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+.galla-btn-primary:hover {
+  background-color: var(--galla-cta-soft);
+}
+.galla-btn-primary:active {
+  transform: scale(0.98);
+}
+.galla-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+.galla-btn-secondary {
+  background-color: var(--galla-surface-2);
+  color: #fff;
+  border: 1px solid rgb(39 39 42);
+  font-weight: 700;
+  min-height: 44px;
+  border-radius: 1rem;
+}
+.galla-btn-danger {
+  background-color: rgb(244 63 94 / 0.15);
+  color: var(--galla-danger);
+  border: 1px solid rgb(244 63 94 / 0.35);
+  font-weight: 700;
+  min-height: 44px;
+  border-radius: 1rem;
+}
+.galla-btn-ghost {
+  background: transparent;
+  color: #a1a1aa;
+  font-weight: 700;
+  min-height: 44px;
+  border-radius: 1rem;
+}
+.galla-text-accent { color: var(--galla-cta) !important; }
+.galla-text-warn { color: var(--galla-warn) !important; }
+.galla-text-danger { color: var(--galla-danger) !important; }
+.galla-text-success { color: var(--galla-success) !important; }
+.galla-text-info { color: var(--galla-info) !important; }
+.galla-bg-accent { background-color: var(--galla-cta) !important; color: #09090b !important; }
+.galla-bg-accent-soft { background-color: rgb(52 211 153 / 0.15) !important; }
+.galla-bg-warn-soft { background-color: rgb(251 191 36 / 0.15) !important; }
+.galla-dot-warn { background-color: var(--galla-warn) !important; }
+.galla-dot-success { background-color: var(--galla-success) !important; }
+.galla-dot-info { background-color: var(--galla-info) !important; }
+.galla-border-accent { border-color: var(--galla-cta) !important; }
+.galla-ring:focus,
+.galla-ring:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #0a0f0d, 0 0 0 4px var(--galla-cta);
+}
+.galla-chip-active {
+  background-color: var(--galla-cta) !important;
+  color: #09090b !important;
+  border-color: var(--galla-cta) !important;
+}
+.galla-surface {
+  background-color: var(--galla-surface);
+  border: 1px solid rgb(39 39 42 / 0.8);
+  border-radius: 1rem;
+}
+
+/* Narrow remap: brand accent only — skipped when .galla-warn / .galla-keep-amber present */
+.brand-galla :is(.bg-amber-400, .bg-amber-300, .bg-yellow-400, .bg-yellow-300):not(.galla-warn):not(.galla-keep-amber):not(.galla-dot-warn) {
+  background-color: var(--galla-cta) !important;
+}
+.brand-galla :is(.bg-amber-500, .bg-yellow-500):not(.galla-warn):not(.galla-keep-amber) {
+  background-color: var(--galla-cta-strong) !important;
+}
+.brand-galla :is(.text-amber-400, .text-amber-300, .text-yellow-400, .text-yellow-300):not(.galla-warn):not(.galla-text-warn):not(.galla-keep-amber) {
+  color: var(--galla-cta) !important;
+}
+.brand-galla :is(.border-amber-400, .border-amber-500, .border-yellow-400):not(.galla-warn):not(.galla-keep-amber) {
+  border-color: var(--galla-cta) !important;
+}
+.brand-galla .from-amber-400:not(.galla-keep-amber),
+.brand-galla .from-amber-500:not(.galla-keep-amber) {
+  --tw-gradient-from: var(--galla-cta) var(--tw-gradient-from-position) !important;
+  --tw-gradient-to: rgb(52 211 153 / 0) var(--tw-gradient-to-position) !important;
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+}
+.brand-galla :is(.to-yellow-300, .to-yellow-400, .to-amber-400):not(.galla-keep-amber) {
+  --tw-gradient-to: var(--galla-cta-soft) var(--tw-gradient-to-position) !important;
+}
+.brand-galla .bg-amber-400\/20:not(.galla-warn),
+.brand-galla .bg-amber-400\/10:not(.galla-warn) {
+  background-color: rgb(52 211 153 / 0.2) !important;
+}
+.brand-galla .focus\:ring-amber-400:focus:not(.galla-keep-amber) {
+  --tw-ring-color: var(--galla-cta) !important;
+  box-shadow: var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--galla-cta) !important;
+}
+
+/* Soft stage tint */
+.brand-galla.min-h-screen,
+html.brand-galla body {
+  background-color: #0a0f0d;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -20%, rgb(16 185 129 / 0.12), transparent),
+    radial-gradient(ellipse 60% 40% at 100% 0%, rgb(45 212 191 / 0.06), transparent);
+  background-attachment: fixed;
+}
+
+/* Bump tiny helper type to ≥11px on Galla for readability */
+.brand-galla .text-\[9px\],
+.brand-galla .text-\[9\.5px\],
+.brand-galla .text-\[10px\] {
+  font-size: 11px !important;
+  line-height: 1.35;
+}
+

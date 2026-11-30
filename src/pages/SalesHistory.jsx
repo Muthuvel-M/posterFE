@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Search,
   Inbox,
@@ -6,20 +6,70 @@ import {
   MessageCircle,
   ArrowLeft,
   RefreshCw,
-  Clock,
-  Sparkles,
-  ShoppingBag,
+  IndianRupee,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import { useCatalog } from '../context/CatalogContext';
+import { useAuth } from '../context/AuthContext';
 import { formatCurrency, generateWhatsAppReceiptUrl } from '../utils/formatters';
+import { isGallaUser } from '../utils/businessConfig';
 import { api } from '../api/client';
+
+const PERIODS = [
+  { id: 'today', label: 'Today' },
+  { id: '7d', label: 'Last 7' },
+  { id: 'month', label: 'This month' },
+  { id: '6m', label: 'Last 6 mo' },
+  { id: 'all', label: 'All' },
+];
+
+const startOfDay = (d) => {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  return x;
+};
+
+const saleDate = (sale) => new Date(sale.createdAt || sale.soldAt || 0);
+
+const isInPeriod = (sale, periodId) => {
+  if (periodId === 'all') return true;
+  const d = saleDate(sale);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  const todayStart = startOfDay(now);
+
+  if (periodId === 'today') return d >= todayStart;
+
+  if (periodId === '7d') {
+    const from = new Date(todayStart);
+    from.setDate(from.getDate() - 6);
+    return d >= from;
+  }
+
+  if (periodId === 'month') {
+    const from = new Date(now.getFullYear(), now.getMonth(), 1);
+    return d >= from;
+  }
+
+  if (periodId === '6m') {
+    const from = new Date(todayStart);
+    from.setMonth(from.getMonth() - 6);
+    return d >= from;
+  }
+
+  return true;
+};
 
 export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
   const { showToast } = useToast();
+  const { todaySummary } = useCatalog();
+  const { user } = useAuth();
+  const isGalla = isGallaUser(user?.email);
 
   const [sales, setSales] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [period, setPeriod] = useState('today');
 
   useEffect(() => {
     fetchSales();
@@ -42,7 +92,11 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
   const handleDeleteSale = async (sale, e) => {
     if (e) e.stopPropagation();
 
-    if (!window.confirm(`Delete receipt "${sale.saleNumber}" for ${formatCurrency(sale.total)}? This will restore items to inventory.`)) {
+    if (
+      !window.confirm(
+        `Delete receipt "${sale.saleNumber}" for ${formatCurrency(sale.total)}? This will restore items to inventory.`
+      )
+    ) {
       return;
     }
 
@@ -65,6 +119,7 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
 
   const handleWhatsAppShare = (sale, e) => {
     if (e) e.stopPropagation();
+    if (isGalla) return;
     const waUrl = generateWhatsAppReceiptUrl(sale, settings);
     if (waUrl) {
       window.open(waUrl, '_blank');
@@ -73,7 +128,31 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
     }
   };
 
-  const filteredSales = sales.filter((s) => {
+  const periodSales = useMemo(
+    () => sales.filter((s) => s.status !== 'voided' && isInPeriod(s, period)),
+    [sales, period]
+  );
+
+  const periodRevenue = useMemo(
+    () =>
+      periodSales.reduce((sum, s) => {
+        if (s.paymentStatus === 'paid' || !s.paymentStatus) {
+          return sum + (Number(s.total) || 0);
+        }
+        return sum + (Number(s.total) || 0);
+      }, 0),
+    [periodSales]
+  );
+
+  const todayRevenue =
+    todaySummary?.revenue ??
+    todaySummary?.total ??
+    todaySummary?.salesTotal ??
+    sales
+      .filter((s) => s.status !== 'voided' && isInPeriod(s, 'today'))
+      .reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+
+  const filteredSales = periodSales.filter((s) => {
     if (!searchTerm.trim()) return true;
     const term = searchTerm.toLowerCase();
     const matchesNum = s.saleNumber?.toLowerCase().includes(term);
@@ -86,7 +165,6 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
 
   return (
     <div className="max-w-xl mx-auto px-4 sm:px-6 py-5 pb-32 space-y-4 text-white">
-      {/* Top Header */}
       <div className="flex items-center justify-between pt-1 animate-card-in stagger-1">
         <div className="flex items-center gap-2.5">
           {onNavigate && (
@@ -98,9 +176,7 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
-          <h1 className="text-2xl font-black tracking-tight text-white">
-            Sales History
-          </h1>
+          <h1 className="text-2xl font-black tracking-tight text-white">Sales History</h1>
         </div>
 
         <button
@@ -113,8 +189,48 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
         </button>
       </div>
 
-      {/* Search Input Bar matching screenshot */}
-      <div className="relative animate-card-in stagger-2">
+      {/* Active day + period revenue */}
+      <div className="rounded-3xl bg-gradient-to-br from-emerald-950/80 to-zinc-900 border border-emerald-900/40 p-4 space-y-3 animate-card-in stagger-2">
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400/80">
+              Active day revenue
+            </p>
+            <p className="text-2xl font-black text-white mt-0.5 flex items-center gap-1">
+              <IndianRupee className="w-5 h-5 text-emerald-400" />
+              {formatCurrency(todayRevenue).replace(/^₹/, '')}
+            </p>
+          </div>
+          <div className="text-right">
+            <p className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-500">
+              {PERIODS.find((p) => p.id === period)?.label} total
+            </p>
+            <p className="text-lg font-black text-emerald-300">
+              {formatCurrency(periodRevenue)}
+            </p>
+            <p className="text-[10px] text-zinc-500">{filteredSales.length} sales</p>
+          </div>
+        </div>
+
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5 -mx-0.5 px-0.5">
+          {PERIODS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setPeriod(p.id)}
+              className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                period === p.id
+                  ? 'bg-emerald-400 text-zinc-950'
+                  : 'bg-zinc-800/80 text-zinc-400 hover:text-white border border-zinc-700/60'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="relative animate-card-in stagger-3">
         <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
         <input
           type="text"
@@ -125,7 +241,6 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
         />
       </div>
 
-      {/* Sales List Container */}
       <div className="space-y-3 pt-1">
         {loading ? (
           <div className="space-y-2.5">
@@ -143,26 +258,21 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
           </div>
         ) : (
           filteredSales.map((sale, idx) => {
-            // Determine primary item/title
             const primaryItemName =
-              sale.items?.[0]?.name ||
-              sale.customerSnapshot?.name ||
-              'Poster Sale';
+              sale.items?.[0]?.name || sale.customerSnapshot?.name || 'Sale';
 
             const paymentMethodUpper = (sale.paymentMethod || 'UPI').toUpperCase();
             const customerName = sale.customerSnapshot?.name || 'Walk-in';
             const saleNum = sale.saleNumber || 'INV-0001';
 
-            // Format date: e.g. 20 Sept 2026
-            const saleDate = sale.createdAt ? new Date(sale.createdAt) : new Date();
-            const dateStr = saleDate.toLocaleDateString('en-GB', {
+            const saleDateObj = sale.createdAt ? new Date(sale.createdAt) : new Date();
+            const dateStr = saleDateObj.toLocaleDateString('en-GB', {
               day: 'numeric',
               month: 'short',
               year: 'numeric',
             });
 
-            // Format time: e.g. 09:16 pm
-            const timeStr = saleDate
+            const timeStr = saleDateObj
               .toLocaleTimeString('en-US', {
                 hour: '2-digit',
                 minute: '2-digit',
@@ -180,16 +290,12 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
                 style={{ animationDelay: `${70 + idx * 35}ms` }}
                 className="p-3.5 sm:p-4 rounded-[24px] bg-[#16161b] border border-zinc-800/80 hover:border-zinc-700/90 flex items-center justify-between gap-3 transition-all cursor-pointer group shadow-lg animate-card-in"
               >
-                {/* Left Section: Icon + Details */}
                 <div className="flex items-center gap-3 min-w-0 flex-1">
-                  {/* Left Rounded Box with Amber Inbox Icon */}
                   <div className="w-12 h-12 rounded-2xl bg-[#20222a] border border-zinc-800/80 flex items-center justify-center shrink-0 shadow-inner">
                     <Inbox className="w-5 h-5 text-amber-400" />
                   </div>
 
-                  {/* Text Details */}
                   <div className="min-w-0 flex-1">
-                    {/* Top Row: Title + Status Pill */}
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="font-bold text-sm text-white truncate max-w-[140px] sm:max-w-xs">
                         {primaryItemName}
@@ -210,16 +316,13 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
                       )}
                     </div>
 
-                    {/* Subtitle Row: CASH · muthu · INV-0002 · 20 Sept 2026 */}
                     <p className="text-[11px] text-zinc-400 mt-1 truncate">
                       {paymentMethodUpper} · {customerName} · {saleNum} · {dateStr}
                     </p>
                   </div>
                 </div>
 
-                {/* Right Section: Price/Time + Action Buttons */}
                 <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                  {/* Price & Time Column */}
                   <div className="text-right">
                     <span className="text-base sm:text-lg font-black text-[#22c55e] block leading-tight">
                       ₹{sale.total}
@@ -229,17 +332,17 @@ export const SalesHistory = ({ onOpenReceipt, onNavigate, settings }) => {
                     </span>
                   </div>
 
-                  {/* WhatsApp Action Button (Green squircle) */}
-                  <button
-                    type="button"
-                    onClick={(e) => handleWhatsAppShare(sale, e)}
-                    className="w-9 h-9 rounded-xl bg-[#132e1e] hover:bg-[#1b432a] border border-[#1b4332] text-[#22c55e] flex items-center justify-center transition-all cursor-pointer shadow-sm active:scale-95"
-                    title="Share WhatsApp Receipt"
-                  >
-                    <MessageCircle className="w-4 h-4 fill-[#22c55e]/20" />
-                  </button>
+                  {!isGalla && (
+                    <button
+                      type="button"
+                      onClick={(e) => handleWhatsAppShare(sale, e)}
+                      className="w-9 h-9 rounded-xl bg-[#132e1e] hover:bg-[#1b432a] border border-[#1b4332] text-[#22c55e] flex items-center justify-center transition-all cursor-pointer shadow-sm active:scale-95"
+                      title="Share WhatsApp Receipt"
+                    >
+                      <MessageCircle className="w-4 h-4 fill-[#22c55e]/20" />
+                    </button>
+                  )}
 
-                  {/* Trash Action Button (Dark red squircle) */}
                   <button
                     type="button"
                     onClick={(e) => handleDeleteSale(sale, e)}

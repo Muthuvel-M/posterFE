@@ -13,6 +13,7 @@ import {
   Check,
   Sparkles,
   RefreshCw,
+  Banknote,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
@@ -21,9 +22,12 @@ import { useToast } from '../context/ToastContext';
 import { formatCurrency, getProductInitial } from '../utils/formatters';
 import { freeGroupKey, normalizeFreeOffer, paidQtyOf } from '../utils/freeOffer';
 import { api } from '../api/client';
+import { ProductAvatar } from '../components/ProductAvatar';
 import {
   isCharutaahEmail,
+  isGallaUser,
   CHARUTAAH_CATEGORIES,
+  getProductCategories,
   isSizeHidden,
 } from '../utils/businessConfig';
 import crochetImg from '../assets/crochet.jpeg';
@@ -36,6 +40,7 @@ export const Checkout = ({
 }) => {
   const { user } = useAuth();
   const isCharutaah = isCharutaahEmail(user?.email);
+  const isGalla = isGallaUser(user?.email);
   const {
     cartItems,
     customer,
@@ -57,12 +62,17 @@ export const Checkout = ({
   } = useCart();
 
   const { products, isSyncing, refreshCatalog, settings } = useCatalog();
-  const freeOffer = normalizeFreeOffer(settings?.freeOffer);
+  const categoryOptions = getProductCategories(user?.email, settings);
+  const freeOffer = isGalla
+    ? { ...normalizeFreeOffer(settings?.freeOffer), enabled: false }
+    : normalizeFreeOffer(settings?.freeOffer);
   const { showToast } = useToast();
 
   // Wizard Steps
   const [step, setStep] = useState(1);
-  const [categoryFilter, setCategoryFilter] = useState(isCharutaah ? 'all' : 'poster');
+  const [categoryFilter, setCategoryFilter] = useState(
+    isGalla || isCharutaah ? 'all' : 'poster'
+  );
 
   // Step 2 Form States
   const [custName, setCustName] = useState(customer?.name || '');
@@ -219,7 +229,7 @@ export const Checkout = ({
     setStep(2);
   };
 
-  const handleGenerateUPIQR = () => {
+  const prepareCustomerAndPay = () => {
     if (custName.trim() || custPhone.trim()) {
       setCustomer({
         name: custName.trim() || 'Walk-in Customer',
@@ -228,6 +238,9 @@ export const Checkout = ({
     }
     openPayModal();
   };
+
+  const handleGenerateUPIQR = () => prepareCustomerAndPay();
+  const handlePayWithCash = () => prepareCustomerAndPay();
 
   const filteredProducts = products.filter((p) => {
     if (!categoryFilter || categoryFilter === 'all') return true;
@@ -272,7 +285,7 @@ export const Checkout = ({
                 {onOpenAddProduct && (
                   <button
                     onClick={onOpenAddProduct}
-                    className="text-xs font-bold text-amber-400 hover:text-amber-300 flex items-center gap-1 transition-colors cursor-pointer"
+                    className={`text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer ${isGalla ? 'galla-text-accent hover:opacity-80' : 'text-amber-400 hover:text-amber-300'}`}
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Item</span>
@@ -290,9 +303,9 @@ export const Checkout = ({
               </div>
             </div>
 
-            {/* 4-Segment Progress Bar (Step 1 Active in Yellow Gold) */}
+            {/* Progress: current = CTA, done = muted */}
             <div className="grid grid-cols-4 gap-1.5 h-1 w-full rounded-full overflow-hidden bg-zinc-800">
-              <div className="bg-amber-400 h-full rounded-full" />
+              <div className={`h-full rounded-full ${isGalla ? 'bg-[var(--galla-cta)]' : 'bg-amber-400'}`} />
               <div className="bg-zinc-800 h-full" />
               <div className="bg-zinc-800 h-full" />
               <div className="bg-zinc-800 h-full" />
@@ -301,27 +314,31 @@ export const Checkout = ({
 
           {/* Category Tabs */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 animate-card-in stagger-2">
-            {isCharutaah ? (
+            {isGalla || isCharutaah ? (
               <>
                 <button
                   type="button"
                   onClick={() => setCategoryFilter('all')}
-                  className={`py-2 px-3 rounded-2xl text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`py-2 px-3 min-h-[44px] rounded-2xl text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     categoryFilter === 'all'
-                      ? 'bg-amber-400 text-zinc-950 shadow-md shadow-amber-400/20'
+                      ? isGalla
+                        ? 'galla-chip-active shadow-md shadow-emerald-400/20'
+                        : 'bg-amber-400 text-zinc-950 shadow-md shadow-amber-400/20'
                       : 'bg-[#151518] text-zinc-400 border border-zinc-800 hover:text-white'
                   }`}
                 >
                   All
                 </button>
-                {CHARUTAAH_CATEGORIES.map((cat) => (
+                {(isGalla ? categoryOptions : CHARUTAAH_CATEGORIES).map((cat) => (
                   <button
                     key={cat.id}
                     type="button"
                     onClick={() => setCategoryFilter(cat.id)}
-                    className={`py-2 px-3 rounded-2xl text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`py-2 px-3 min-h-[44px] rounded-2xl text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                       categoryFilter === cat.id
-                        ? 'bg-amber-400 text-zinc-950 shadow-md shadow-amber-400/20'
+                        ? isGalla
+                          ? 'galla-chip-active shadow-md shadow-emerald-400/20'
+                          : 'bg-amber-400 text-zinc-950 shadow-md shadow-amber-400/20'
                         : 'bg-[#151518] text-zinc-400 border border-zinc-800 hover:text-white'
                     }`}
                   >
@@ -432,9 +449,16 @@ export const Checkout = ({
                         : 'bg-[#16161a] hover:bg-[#1b1b22] border border-zinc-800/80 hover:border-zinc-700'
                     }`}
                   >
-                    {/* Card Visual — size / sticker initial OR crochet asset image */}
+                    {/* Card Visual */}
                     <div className="relative w-full aspect-square bg-[#0e0e11] overflow-hidden flex items-center justify-center">
-                      {isCharutaah ? (
+                      {isGalla ? (
+                        <ProductAvatar
+                          name={p.name}
+                          image={p.image}
+                          className="w-full h-full rounded-none"
+                          textClassName="text-4xl sm:text-5xl"
+                        />
+                      ) : isCharutaah ? (
                         p.image ? (
                           <img src={p.image} alt={p.name} className="w-full h-full object-cover" />
                         ) : (
@@ -519,18 +543,18 @@ export const Checkout = ({
                         <span className="text-sm sm:text-base font-black text-amber-400 tracking-tight">
                           {formatCurrency(p.sellPrice)}
                         </span>
-                        {p.size && !isCharutaah && !isSizeHidden(p.category) && (
+                        {p.size && !isCharutaah && !isGalla && !isSizeHidden(p.category, user?.email) && (
                           <span className="text-[10px] text-zinc-400 font-semibold">{p.size}</span>
                         )}
                       </div>
 
                       <p
-                        className={`text-[9.5px] font-bold flex items-center gap-1 ${
+                        className={`text-[11px] font-bold flex items-center gap-1 ${
                           isOutOfStock
-                            ? 'text-rose-400'
+                            ? 'text-rose-400 galla-text-danger'
                             : p.stock <= (p.lowStockThreshold || 5)
-                            ? 'text-amber-400'
-                            : 'text-emerald-400'
+                            ? 'text-amber-400 galla-text-warn galla-keep-amber'
+                            : 'text-emerald-400 galla-text-success'
                         }`}
                       >
                         <span
@@ -538,8 +562,8 @@ export const Checkout = ({
                             isOutOfStock
                               ? 'bg-rose-400'
                               : p.stock <= (p.lowStockThreshold || 5)
-                              ? 'bg-amber-400'
-                              : 'bg-emerald-400'
+                              ? 'bg-amber-400 galla-dot-warn galla-keep-amber galla-warn'
+                              : 'bg-emerald-400 galla-dot-success'
                           }`}
                         ></span>
                         {isOutOfStock
@@ -571,7 +595,11 @@ export const Checkout = ({
 
                 <button
                   onClick={handleProceedToReview}
-                  className="py-3 px-5 rounded-2xl bg-[#f59e0b] hover:bg-[#d97706] text-zinc-950 font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-lg shadow-amber-500/25 active:scale-95 transition-all cursor-pointer"
+                  className={`py-3 px-5 rounded-2xl font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-lg active:scale-95 transition-all cursor-pointer min-h-[44px] ${
+                    isGalla
+                      ? 'galla-btn-primary shadow-emerald-500/25'
+                      : 'bg-[#f59e0b] hover:bg-[#d97706] text-zinc-950 shadow-amber-500/25'
+                  }`}
                 >
                   <span>Review Order</span>
                   <ArrowRight className="w-4 h-4 stroke-[2.5]" />
@@ -600,10 +628,10 @@ export const Checkout = ({
               <h1 className="text-lg sm:text-xl font-black text-white">Checkout</h1>
             </div>
 
-            {/* Progress Bar (Step 1 Done Green, Step 2 Active Yellow) */}
+            {/* Progress: done = muted check tone, current = CTA */}
             <div className="grid grid-cols-4 gap-1.5 h-1 w-full rounded-full overflow-hidden bg-zinc-800">
-              <div className="bg-emerald-400 h-full rounded-full" />
-              <div className="bg-amber-400 h-full rounded-full" />
+              <div className="bg-zinc-500 h-full rounded-full" />
+              <div className={`h-full rounded-full ${isGalla ? 'bg-[var(--galla-cta)]' : 'bg-amber-400'}`} />
               <div className="bg-zinc-800 h-full" />
               <div className="bg-zinc-800 h-full" />
             </div>
@@ -774,9 +802,11 @@ export const Checkout = ({
               <button
                 type="button"
                 onClick={() => handleToggleDiscountMode('percent')}
-                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                className={`py-2.5 px-3 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
                   discountMode === 'percent'
-                    ? 'bg-[#2a281c] border border-amber-400/80 text-amber-300'
+                    ? isGalla
+                      ? 'galla-bg-accent-soft galla-border-accent border galla-text-accent'
+                      : 'bg-[#2a281c] border border-amber-400/80 text-amber-300'
                     : 'bg-[#151518] text-zinc-400 border border-zinc-800 hover:text-white'
                 }`}
               >
@@ -786,9 +816,11 @@ export const Checkout = ({
               <button
                 type="button"
                 onClick={() => handleToggleDiscountMode('flat')}
-                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                className={`py-2.5 px-3 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
                   discountMode === 'flat'
-                    ? 'bg-[#2a281c] border border-amber-400/80 text-amber-300'
+                    ? isGalla
+                      ? 'galla-bg-accent-soft galla-border-accent border galla-text-accent'
+                      : 'bg-[#2a281c] border border-amber-400/80 text-amber-300'
                     : 'bg-[#151518] text-zinc-400 border border-zinc-800 hover:text-white'
                 }`}
               >
@@ -798,8 +830,8 @@ export const Checkout = ({
             </div>
 
             <div className="pt-1">
-              <div className="flex items-center gap-2 p-3 rounded-2xl bg-zinc-900 border border-zinc-800 focus-within:border-amber-400">
-                <span className="text-sm font-bold text-amber-400">
+              <div className={`flex items-center gap-2 p-3 rounded-2xl bg-zinc-900 border border-zinc-800 ${isGalla ? 'focus-within:border-[var(--galla-cta)]' : 'focus-within:border-amber-400'}`}>
+                <span className={`text-sm font-bold ${isGalla ? 'galla-text-accent' : 'text-amber-400'}`}>
                   {discountMode === 'percent' ? '%' : '₹'}
                 </span>
                 <input
@@ -826,7 +858,7 @@ export const Checkout = ({
                 )}
               </div>
               {Number(discount) > 0 && (
-                <p className="text-[11px] text-amber-400 font-bold pt-1.5 pl-1 flex items-center gap-1">
+                <p className={`text-[11px] font-bold pt-1.5 pl-1 flex items-center gap-1 ${isGalla ? 'galla-text-accent' : 'text-amber-400'}`}>
                   <span>Discount applied:</span>
                   <span>-₹{discount}</span>
                   {discountMode === 'percent' && customDiscountVal && (
@@ -837,16 +869,42 @@ export const Checkout = ({
             </div>
           </div>
 
-          {/* Action Button: Pay with UPI -> */}
-          <div className="pt-2 animate-card-in stagger-5">
-            <button
-              onClick={handleGenerateUPIQR}
-              className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-zinc-950 font-black text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 active:scale-95 transition-all cursor-pointer"
-            >
-              <QrCode className="w-5 h-5 stroke-[2.5]" />
-              <span>Pay with UPI ({formatCurrency(total)})</span>
-              <ArrowRight className="w-5 h-5 stroke-[2.5]" />
-            </button>
+          {/* Payment entry — Galla: equal Cash + UPI */}
+          <div className="pt-2 space-y-2 animate-card-in stagger-5">
+            {isGalla ? (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handlePayWithCash}
+                  className="w-full py-4 px-4 rounded-2xl galla-btn-primary text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-emerald-500/25 active:scale-95 transition-all cursor-pointer"
+                >
+                  <Banknote className="w-5 h-5 stroke-[2.5]" />
+                  <span>Cash</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGenerateUPIQR}
+                  className="w-full py-4 px-4 rounded-2xl galla-btn-secondary text-sm sm:text-base flex items-center justify-center gap-2 border border-zinc-700 active:scale-95 transition-all cursor-pointer"
+                >
+                  <QrCode className="w-5 h-5 stroke-[2.5]" />
+                  <span>UPI</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={handleGenerateUPIQR}
+                className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-zinc-950 font-black text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 active:scale-95 transition-all cursor-pointer"
+              >
+                <QrCode className="w-5 h-5 stroke-[2.5]" />
+                <span>Pay with UPI ({formatCurrency(total)})</span>
+                <ArrowRight className="w-5 h-5 stroke-[2.5]" />
+              </button>
+            )}
+            {isGalla && (
+              <p className="text-center text-[11px] text-zinc-500 font-medium">
+                Total {formatCurrency(total)}
+              </p>
+            )}
           </div>
         </div>
       )}

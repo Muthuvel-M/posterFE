@@ -1,19 +1,27 @@
 import React from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { X, QrCode, Printer, Sparkles, Store, Copy, Check } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useModalAnimation } from '../hooks/useModalAnimation';
+import { getBusinessBranding, isGallaUser, GALLA_BRAND } from '../utils/businessConfig';
 
 export const InstantQRModal = ({ isOpen, onClose, settings }) => {
   const { showToast } = useToast();
+  const { user } = useAuth();
   const { shouldRender, isClosing, requestClose } = useModalAnimation(isOpen, onClose);
   const [copied, setCopied] = React.useState(false);
 
   if (!shouldRender) return null;
 
-  const upiId = settings?.upiId || 'mmuthuvel126@ibl';
-  const upiName = settings?.upiName || settings?.businessName || 'AuraFrame POS';
-  const staticUpiUrl = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&cu=INR`;
+  const branding = getBusinessBranding(user?.email, settings);
+  const isGalla = isGallaUser(user?.email);
+  const upiId = branding.upiId || settings?.upiId || (isGalla ? '' : 'mmuthuvel126@ibl');
+  const upiName =
+    settings?.upiName || branding.businessName || settings?.businessName || (isGalla ? GALLA_BRAND : 'AuraFrame POS');
+  const staticUpiUrl = upiId
+    ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&cu=INR`
+    : '';
 
   const handleCopyUPI = () => {
     navigator.clipboard.writeText(upiId);
@@ -60,25 +68,33 @@ export const InstantQRModal = ({ isOpen, onClose, settings }) => {
 
         {/* QR Display Card */}
         <div className="p-6 flex flex-col items-center text-center">
-          <div className="p-4 bg-white rounded-2xl shadow-xl flex flex-col items-center mb-4">
-            <QRCodeSVG
-              value={staticUpiUrl}
-              size={190}
-              level="H"
-              includeMargin={false}
-              className="rounded-lg"
-            />
-          </div>
+          {staticUpiUrl ? (
+            <div className="p-4 bg-white rounded-2xl shadow-xl flex flex-col items-center mb-4">
+              <QRCodeSVG
+                value={staticUpiUrl}
+                size={190}
+                level="H"
+                includeMargin={false}
+                className="rounded-lg"
+              />
+            </div>
+          ) : (
+            <div className="p-6 mb-4 rounded-2xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-400">
+              Add your UPI ID in Settings to generate a payment QR.
+            </div>
+          )}
 
           <h4 className="text-base font-extrabold text-white tracking-tight">{upiName}</h4>
 
-          <button
-            onClick={handleCopyUPI}
-            className="mt-1 px-3 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-mono text-zinc-300 flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <span>{upiId}</span>
-            {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-zinc-400" />}
-          </button>
+          {upiId && (
+            <button
+              onClick={handleCopyUPI}
+              className="mt-1 px-3 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-mono text-zinc-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <span>{upiId}</span>
+              {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-zinc-400" />}
+            </button>
+          )}
 
           <p className="text-[11px] text-zinc-500 mt-3">
             Supports GPay, PhonePe, Paytm, BHIM & all UPI apps

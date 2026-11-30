@@ -162,18 +162,29 @@ export const generateWhatsAppReceiptUrl = (sale, settings) => {
 
   const isCharutaah = settings?.businessName === 'Charutaah' ||
     (sale.items || []).some(it => ['crochet', 'keychains', 'charms', 'clips', 'flowers'].includes(it.category?.toLowerCase()));
+  const shopName = settings?.businessName?.trim() || '';
+  const isGallaMsg =
+    !isCharutaah &&
+    shopName &&
+    shopName !== 'AuraFrame26' &&
+    shopName !== 'AuraFrame' &&
+    !/aura\.?frame/i.test(shopName);
 
   let msg = isCharutaah
     ? `Thank you, ${customerName}! 🧶💛\nYour Charutaah handmade craft order is confirmed, and your receipt is attached. 🧾\nCrafted with love & care just for you! ✨\n\n`
-    : `Thank you, ${customerName}! 💛\nYour AuraFrame order is confirmed, and your receipt is attached. 🧾\nHope your walls glow with your new posters! ✨\nTag us @aura.frame26 when you put them up 📸\n\n`;
+    : isGallaMsg
+      ? `Thank you, ${customerName}!\nYour order from ${shopName} is confirmed.\n\n`
+      : `Thank you, ${customerName}! 💛\nYour AuraFrame order is confirmed, and your receipt is attached. 🧾\nHope your walls glow with your new posters! ✨\nTag us @aura.frame26 when you put them up 📸\n\n`;
 
   msg += `━━━━━━━━━━━━━━━━━━━━━\n`;
-  msg += isCharutaah ? `🧶 *CHARUTAAH RECEIPT #${sale.saleNumber || 'INV-001'}*\n` : `🧾 *RECEIPT #${sale.saleNumber || 'INV-001'}*\n`;
+  msg += isCharutaah
+    ? `🧶 *CHARUTAAH RECEIPT #${sale.saleNumber || 'INV-001'}*\n`
+    : `🧾 *RECEIPT #${sale.saleNumber || 'INV-001'}*\n`;
   msg += `📅 *Date:* ${formatDateTime(sale.createdAt || new Date())}\n`;
   msg += `🛍️ *Order Items:*\n`;
 
   (sale.items || []).forEach((item) => {
-    msg += isCharutaah
+    msg += isCharutaah || isGallaMsg
       ? `• ${item.name} × ${item.qty} — ₹${item.qty * item.sellPrice}\n`
       : `• ${item.name} (${item.size || 'Standard'}) × ${item.qty} — ₹${item.qty * item.sellPrice}\n`;
   });
@@ -187,7 +198,11 @@ export const generateWhatsAppReceiptUrl = (sale, settings) => {
   msg += `Payment Mode: ${(sale.paymentMethod || 'UPI').toUpperCase()}\n`;
   msg += `Status: PAID ✓\n`;
   msg += `━━━━━━━━━━━━━━━━━━━━━\n`;
-  msg += isCharutaah ? `Charutaah - Handmade Crafts & Gifts 🧶` : `Instagram: @aura.frame26`;
+  msg += isCharutaah
+    ? `Charutaah - Handmade Crafts & Gifts 🧶`
+    : isGallaMsg
+      ? `${shopName}`
+      : `Instagram: @aura.frame26`;
 
   const encodedText = encodeURIComponent(msg);
   if (targetPhone) {

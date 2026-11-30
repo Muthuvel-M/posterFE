@@ -1,11 +1,20 @@
 import React, { useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { X, ExternalLink, Copy, Check, Share2, Settings as SettingsIcon } from 'lucide-react';
 import { InstagramIcon } from './InstagramIcon';
 import { useModalAnimation } from '../hooks/useModalAnimation';
 import { useToast } from '../context/ToastContext';
 import instaQrImg from '../assets/IMG_4155.jpg';
 import charutaahQrImg from '../assets/charutaah_instagram_qr.png';
-import { isCharutaahEmail, CHARUTAAH_INSTAGRAM_URL, CHARUTAAH_INSTAGRAM_HANDLE } from '../utils/businessConfig';
+import {
+  isCharutaahEmail,
+  isGallaUser,
+  CHARUTAAH_INSTAGRAM_URL,
+  CHARUTAAH_INSTAGRAM_HANDLE,
+  getBusinessBranding,
+  normalizeInstagramHandle,
+  instagramUrlFromHandle,
+} from '../utils/businessConfig';
 
 export const InstagramQRModal = ({ isOpen, onClose, settings, user, onNavigate }) => {
   const { showToast } = useToast();
@@ -15,20 +24,36 @@ export const InstagramQRModal = ({ isOpen, onClose, settings, user, onNavigate }
   if (!shouldRender) return null;
 
   const isCharutaah = isCharutaahEmail(user?.email);
-  const brandName = isCharutaah ? 'Charutaah' : 'AuraFrame26';
+  const isGalla = isGallaUser(user?.email);
+  const branding = getBusinessBranding(user?.email, settings);
+  const brandName = branding.businessName;
 
-  // For Charutaah: if user explicitly saved empty string, link is missing. Otherwise default to Charutaah's link.
-  const isLinkExplicitlyEmpty = isCharutaah && settings?.instagramUrl === '';
-  const instagramUrl = isLinkExplicitlyEmpty
-    ? ''
-    : isCharutaah
-    ? (settings?.instagramUrl && !settings.instagramUrl.includes('aura.frame')
+  let instagramUrl = '';
+  let handle = '';
+  let qrImageSrc = null;
+  let useDynamicQr = false;
+
+  if (isGalla) {
+    const h =
+      normalizeInstagramHandle(settings?.instagramHandle) ||
+      normalizeInstagramHandle(settings?.instagramUrl);
+    handle = h ? `@${h}` : '';
+    instagramUrl = h ? instagramUrlFromHandle(h) : '';
+    useDynamicQr = Boolean(instagramUrl);
+  } else if (isCharutaah) {
+    const isLinkExplicitlyEmpty = settings?.instagramUrl === '';
+    instagramUrl = isLinkExplicitlyEmpty
+      ? ''
+      : settings?.instagramUrl && !settings.instagramUrl.includes('aura.frame')
         ? settings.instagramUrl
-        : CHARUTAAH_INSTAGRAM_URL)
-    : (settings?.instagramUrl || 'https://www.instagram.com/aura.frame26/');
-
-  const handle = isCharutaah ? CHARUTAAH_INSTAGRAM_HANDLE : '@aura.frame26';
-  const qrImageSrc = isCharutaah ? charutaahQrImg : instaQrImg;
+        : CHARUTAAH_INSTAGRAM_URL;
+    handle = CHARUTAAH_INSTAGRAM_HANDLE;
+    qrImageSrc = charutaahQrImg;
+  } else {
+    instagramUrl = settings?.instagramUrl || 'https://www.instagram.com/aura.frame26/';
+    handle = '@aura.frame26';
+    qrImageSrc = instaQrImg;
+  }
 
   const handleCopyLink = async () => {
     if (!instagramUrl) {
@@ -56,7 +81,9 @@ export const InstagramQRModal = ({ isOpen, onClose, settings, user, onNavigate }
           title: `${brandName} Instagram Profile`,
           text: isCharutaah
             ? 'Check out Charutaah for handmade crochet creations & custom crafts!'
-            : 'Check out AuraFrame26 for premium posters & custom framing!',
+            : isGalla
+              ? `Check out ${brandName} on Instagram!`
+              : 'Check out AuraFrame26 for premium posters & custom framing!',
           url: instagramUrl,
         });
       } catch (e) {
@@ -81,25 +108,17 @@ export const InstagramQRModal = ({ isOpen, onClose, settings, user, onNavigate }
       }`}
       onClick={requestClose}
     >
-      {/* Liquid Ambient Background Lights */}
       <div className="absolute -top-24 -left-24 w-72 h-72 bg-gradient-to-tr from-pink-500/30 via-rose-500/25 to-purple-600/30 rounded-full blur-3xl pointer-events-none animate-pulse" />
       <div className="absolute -bottom-24 -right-24 w-72 h-72 bg-gradient-to-br from-amber-500/25 via-orange-500/20 to-pink-600/30 rounded-full blur-3xl pointer-events-none animate-pulse" />
 
-      {/* Liquid Glass Modal Card (Centered on all screen sizes) */}
       <div
         className={`relative w-full max-w-sm rounded-[36px] bg-white/[0.08] backdrop-blur-3xl border border-white/25 shadow-[0_25px_70px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.4),0_0_40px_rgba(236,72,153,0.18)] p-6 sm:p-7 text-center flex flex-col items-center overflow-hidden my-auto ${
           isClosing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'
         }`}
         onClick={(e) => e.stopPropagation()}
-        style={{
-          boxShadow:
-            '0 30px 80px rgba(0, 0, 0, 0.8), inset 0 1.5px 1.5px rgba(255, 255, 255, 0.45), 0 0 45px rgba(236, 72, 153, 0.22)',
-        }}
       >
-        {/* Specular Glass Sheen Top Edge */}
         <div className="absolute top-0 inset-x-8 h-px bg-gradient-to-r from-transparent via-white/60 to-transparent pointer-events-none" />
 
-        {/* Top Right Liquid Glass Close Button */}
         <button
           onClick={requestClose}
           className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white border border-white/20 backdrop-blur-md flex items-center justify-center transition-all duration-200 cursor-pointer shadow-sm active:scale-95"
@@ -109,32 +128,33 @@ export const InstagramQRModal = ({ isOpen, onClose, settings, user, onNavigate }
           <X className="w-4 h-4" />
         </button>
 
-        {/* Instagram Gradient Squircle Icon with Glass Ring */}
         <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-[#f09433] via-[#dc2743] to-[#bc1888] flex items-center justify-center text-white shadow-[0_10px_30px_rgba(220,39,67,0.45)] ring-4 ring-white/20 mb-3 transition-transform hover:scale-105">
           <InstagramIcon className="w-8 h-8" />
         </div>
 
-        {/* Subtitle & Title */}
         <span className="text-[10.5px] font-black uppercase tracking-widest text-pink-300 drop-shadow-sm block">
           INSTAGRAM QR
         </span>
         <h3 className="text-2xl font-black tracking-tight text-white drop-shadow-md mt-0.5 mb-4">
-          {handle}
+          {handle || brandName}
         </h3>
 
-        {/* QR Code Container with High-Res Image & Glass Border */}
         <div className="relative p-3.5 bg-white/95 rounded-[28px] shadow-[0_15px_35px_rgba(0,0,0,0.45)] flex flex-col items-center justify-center mb-4 overflow-hidden max-w-[240px] w-full aspect-square ring-4 ring-white/25">
-          <img
-            src={qrImageSrc}
-            alt={`Instagram QR ${handle}`}
-            className="w-full h-full object-contain rounded-2xl"
-          />
+          {useDynamicQr && instagramUrl ? (
+            <QRCodeSVG value={instagramUrl} size={200} level="M" includeMargin className="rounded-2xl" />
+          ) : qrImageSrc ? (
+            <img
+              src={qrImageSrc}
+              alt={`Instagram QR ${handle}`}
+              className="w-full h-full object-contain rounded-2xl"
+            />
+          ) : (
+            <p className="text-xs text-zinc-500 px-4">No Instagram configured</p>
+          )}
         </div>
 
-        {/* Liquid Action Buttons Grid */}
         {instagramUrl ? (
           <div className="w-full space-y-2">
-            {/* Direct Link Action Button */}
             <a
               href={instagramUrl}
               target="_blank"
@@ -145,7 +165,6 @@ export const InstagramQRModal = ({ isOpen, onClose, settings, user, onNavigate }
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
 
-            {/* Copy Link & Share in Liquid Glass Buttons */}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -182,9 +201,9 @@ export const InstagramQRModal = ({ isOpen, onClose, settings, user, onNavigate }
           </div>
         )}
 
-        {/* Caption */}
         <p className="text-[11px] text-zinc-300/80 font-medium leading-relaxed max-w-[240px] mt-3">
-          Scan with phone camera or Instagram app to visit <strong className="text-white">{handle}</strong>
+          Scan with phone camera or Instagram app to visit{' '}
+          <strong className="text-white">{handle || brandName}</strong>
         </p>
       </div>
     </div>
